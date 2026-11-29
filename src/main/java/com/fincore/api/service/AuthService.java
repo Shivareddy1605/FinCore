@@ -21,17 +21,20 @@ public class AuthService {
         private final PasswordEncoder passwordEncoder;
         private final JwtService jwtService;
         private final LoginRateLimiter loginRateLimiter;
+        private final ClientOriginRateLimiter clientOriginRateLimiter;
 
         public AuthService(
                         UserAccountRepository userAccountRepository,
                         PasswordEncoder passwordEncoder,
                         JwtService jwtService,
-                        LoginRateLimiter loginRateLimiter) {
+                        LoginRateLimiter loginRateLimiter,
+                        ClientOriginRateLimiter clientOriginRateLimiter) {
 
                 this.userAccountRepository = userAccountRepository;
                 this.passwordEncoder = passwordEncoder;
                 this.jwtService = jwtService;
                 this.loginRateLimiter = loginRateLimiter;
+                this.clientOriginRateLimiter = clientOriginRateLimiter;
         }
 
         public UUID register(RegisterRequest request) {
@@ -103,6 +106,37 @@ public class AuthService {
                                         "Login successful",
                                         accessToken);
                 });
+        }
+
+        public LoginResponse login(
+                        LoginRequest request,
+                        String clientAddress) {
+
+                return clientOriginRateLimiter.withClientLock(
+                                clientAddress,
+                                () -> {
+
+                                        if (clientOriginRateLimiter.isBlocked(clientAddress)) {
+                                                throw new ResponseStatusException(
+                                                                HttpStatus.TOO_MANY_REQUESTS,
+                                                                "Too many failed login attempts from this client");
+                                        }
+
+                                        try {
+                                                return login(request);
+
+                                        } catch (ResponseStatusException exception) {
+
+                                                if (exception.getStatusCode()
+                                                                .equals(HttpStatus.UNAUTHORIZED)) {
+
+                                                        clientOriginRateLimiter.tryRecordFailure(
+                                                                        clientAddress);
+                                                }
+
+                                                throw exception;
+                                        }
+                                });
         }
 
 }

@@ -6,8 +6,10 @@ import com.fincore.api.dto.LoginResponse;
 import com.fincore.api.dto.RegisterRequest;
 import com.fincore.api.dto.RegisterResponse;
 import com.fincore.api.service.AuthService;
+import com.fincore.api.service.ClientAddressResolver;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,9 +25,14 @@ import java.util.UUID;
 public class AuthController {
 
     private final AuthService authService;
+    private final ClientAddressResolver clientAddressResolver;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            ClientAddressResolver clientAddressResolver) {
+
         this.authService = authService;
+        this.clientAddressResolver = clientAddressResolver;
     }
 
     @PostMapping("/register")
@@ -36,8 +43,7 @@ public class AuthController {
 
         RegisterResponse response = new RegisterResponse(
                 userId,
-                "Account registered successfully"
-        );
+                "Account registered successfully");
 
         return ResponseEntity
                 .status(HttpStatus.CREATED)
@@ -46,10 +52,13 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(
-            @Valid @RequestBody LoginRequest request) {
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest) {
 
-        LoginResponse response = authService.login(request);
+        String clientAddress = clientAddressResolver.resolve(httpRequest);
 
+        LoginResponse response = authService.login(request, clientAddress);
         return ResponseEntity.ok(response);
     }
+
 }
