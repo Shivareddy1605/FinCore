@@ -21,80 +21,90 @@ import java.util.UUID;
 @RequestMapping("/api/loan-applications")
 public class LoanApplicationController {
 
-    private final LoanApplicationService loanApplicationService;
+        private final LoanApplicationService loanApplicationService;
 
-    public LoanApplicationController(
-            LoanApplicationService loanApplicationService) {
-        this.loanApplicationService = loanApplicationService;
-    }
+        public LoanApplicationController(
+                        LoanApplicationService loanApplicationService) {
+                this.loanApplicationService = loanApplicationService;
+        }
 
-    @PostMapping
-    public ResponseEntity<LoanApplicationResponse> create(
-            @AuthenticationPrincipal Jwt jwt,
-            @Valid @RequestBody CreateLoanApplicationRequest request) {
+        @PostMapping
+        public ResponseEntity<LoanApplicationResponse> create(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @Valid @RequestBody CreateLoanApplicationRequest request) {
 
-        UUID borrowerId = UUID.fromString(jwt.getSubject());
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
 
-        LoanApplicationResponse response = loanApplicationService.create(borrowerId, request);
+                LoanApplicationResponse response = loanApplicationService.create(borrowerId, request);
 
-        return ResponseEntity
-                .status(HttpStatus.CREATED)
-                .body(response);
-    }
+                return ResponseEntity
+                                .status(HttpStatus.CREATED)
+                                .body(response);
+        }
 
-    @GetMapping
-    public List<LoanApplicationResponse> findMine(
-            @AuthenticationPrincipal Jwt jwt) {
+        @GetMapping
+        public List<LoanApplicationResponse> findMine(
+                        @AuthenticationPrincipal Jwt jwt) {
 
-        UUID borrowerId = UUID.fromString(jwt.getSubject());
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
 
-        return loanApplicationService.findMine(borrowerId);
-    }
+                return loanApplicationService.findMine(borrowerId);
+        }
 
-    @GetMapping("/{applicationId}")
-    public LoanApplicationResponse findMineById(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable UUID applicationId) {
+        @GetMapping("/{applicationId}")
+        public LoanApplicationResponse findMineById(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId) {
 
-        UUID borrowerId = UUID.fromString(jwt.getSubject());
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
 
-        return loanApplicationService.findMineById(
-                borrowerId,
-                applicationId);
-    }
+                return loanApplicationService.findMineById(
+                                borrowerId,
+                                applicationId);
+        }
 
-    @PostMapping("/{applicationId}/submit")
-    public ResponseEntity<LoanApplicationResponse> submit(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable UUID applicationId) {
+        @PostMapping("/{applicationId}/submit")
+        public ResponseEntity<LoanApplicationResponse> submit(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId) {
 
-        UUID borrowerId = UUID.fromString(jwt.getSubject());
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
 
-        LoanApplicationResponse response = loanApplicationService.submit(
-                borrowerId,
-                applicationId);
+                LoanApplicationResponse response = loanApplicationService.submit(
+                                borrowerId,
+                                applicationId);
 
-        return ResponseEntity.ok(response);
-    }
+                return ResponseEntity.ok(response);
+        }
 
+        @PatchMapping("/{applicationId}")
+        public ResponseEntity<LoanApplicationResponse> updateDraft(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId,
+                        @Valid @RequestBody UpdateLoanApplicationRequest request) {
 
-@PatchMapping("/{applicationId}")
-public ResponseEntity<LoanApplicationResponse> updateDraft(
-        @AuthenticationPrincipal Jwt jwt,
-        @PathVariable UUID applicationId,
-        @Valid @RequestBody UpdateLoanApplicationRequest request) {
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
 
-    UUID borrowerId = UUID.fromString(jwt.getSubject());
+                LoanApplicationResponse response = loanApplicationService.updateDraft(
+                                borrowerId,
+                                applicationId,
+                                request);
 
-    LoanApplicationResponse response =
-            loanApplicationService.updateDraft(
-                    borrowerId,
-                    applicationId,
-                    request
-            );
+                return ResponseEntity.ok(response);
+        }
 
-    return ResponseEntity.ok(response);
-}
+        @PostMapping("/{applicationId}/cancel")
+        public ResponseEntity<LoanApplicationResponse> cancel(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId) {
 
+                UUID borrowerId = UUID.fromString(jwt.getSubject());
+
+                LoanApplicationResponse response = loanApplicationService.cancel(
+                                borrowerId,
+                                applicationId);
+
+                return ResponseEntity.ok(response);
+        }
 
 }
