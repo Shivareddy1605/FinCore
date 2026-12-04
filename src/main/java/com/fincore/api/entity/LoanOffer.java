@@ -18,40 +18,67 @@ public class LoanOffer {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "application_id", nullable = false, updatable = false)
+    @Column(
+            name = "application_id",
+            nullable = false,
+            updatable = false
+    )
     private UUID applicationId;
 
     @Column(nullable = false, updatable = false)
     private Integer version;
 
-    @Column(name = "principal_amount", nullable = false,
-            precision = 15, scale = 2)
+    @Column(
+            name = "principal_amount",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal principalAmount;
 
-    @Column(name = "annual_interest_rate", nullable = false,
-            precision = 7, scale = 4)
+    @Column(
+            name = "annual_interest_rate",
+            nullable = false,
+            precision = 7,
+            scale = 4
+    )
     private BigDecimal annualInterestRate;
 
-    @Column(name = "tenure_months", nullable = false)
+    @Column(
+            name = "tenure_months",
+            nullable = false
+    )
     private Integer tenureMonths;
 
-    @Column(name = "total_interest", nullable = false,
-            precision = 15, scale = 2)
+    @Column(
+            name = "total_interest",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal totalInterest;
 
-    @Column(name = "total_repayment", nullable = false,
-            precision = 15, scale = 2)
+    @Column(
+            name = "total_repayment",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal totalRepayment;
 
     @Column(nullable = false, length = 20)
     private String status;
 
-    @Column(name = "created_at", nullable = false,
-            insertable = false, updatable = false)
+    @Column(
+            name = "created_at",
+            nullable = false,
+            insertable = false,
+            updatable = false
+    )
     private OffsetDateTime createdAt;
 
     protected LoanOffer() {
-        // Required by JPA
+        // Required by JPA.
     }
 
     public LoanOffer(
@@ -75,6 +102,100 @@ public class LoanOffer {
         this.totalRepayment = totalRepayment;
         this.status = status;
     }
+
+    // ==========================================
+    // CONTROLLED LIFECYCLE METHODS
+    // ==========================================
+
+    public void issue() {
+
+        requireStatus("DRAFT", "issue");
+
+        this.status = "ISSUED";
+    }
+
+    public void accept() {
+
+        requireStatus("ISSUED", "accept");
+
+        this.status = "ACCEPTED";
+    }
+
+    public void expire() {
+
+        requireStatus("ISSUED", "expire");
+
+        this.status = "EXPIRED";
+    }
+
+    public void withdraw() {
+
+        if (!isDraft() && !isIssued()) {
+
+            throw new IllegalStateException(
+                    "Cannot withdraw loan offer from status: "
+                            + status
+            );
+        }
+
+        this.status = "WITHDRAWN";
+    }
+
+    private void requireStatus(
+            String expectedStatus,
+            String operation) {
+
+        if (!expectedStatus.equals(this.status)) {
+
+            throw new IllegalStateException(
+                    "Cannot " + operation
+                            + " loan offer from status: "
+                            + this.status
+                            + ". Required status: "
+                            + expectedStatus
+            );
+        }
+    }
+
+    // ==========================================
+    // STATUS QUERY METHODS
+    // ==========================================
+
+    public boolean isDraft() {
+
+        return "DRAFT".equals(status);
+    }
+
+    public boolean isIssued() {
+
+        return "ISSUED".equals(status);
+    }
+
+    public boolean isAccepted() {
+
+        return "ACCEPTED".equals(status);
+    }
+
+    public boolean isExpired() {
+
+        return "EXPIRED".equals(status);
+    }
+
+    public boolean isWithdrawn() {
+
+        return "WITHDRAWN".equals(status);
+    }
+
+    public boolean isTerminal() {
+
+        return isAccepted()
+                || isExpired()
+                || isWithdrawn();
+    }
+
+    // ==========================================
+    // GETTERS
+    // ==========================================
 
     public UUID getId() {
         return id;

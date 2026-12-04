@@ -225,35 +225,35 @@ class LoanOfferConcurrencyTests {
 
         } finally {
 
+            // Release waiting workers if setup fails.
             start.countDown();
+
+            // Shut down the executor safely.
             executor.shutdownNow();
 
             if (!executor.awaitTermination(
                     30, TimeUnit.SECONDS)) {
 
                 throw new IllegalStateException(
-                        "Workers did not terminate; cleanup unsafe");
+                        "Workers did not terminate safely");
             }
 
-            // Delete test audit records before loan offers.
-            for (LoanOffer offer : offerRepository
-                    .findByApplicationIdOrderByVersionDesc(
-                            applicationId)) {
-
-                auditRepository.deleteAll(
-                        auditRepository
-                                .findByOfferIdOrderByPerformedAtDesc(
-                                        offer.getId()));
-
-                offerRepository.deleteById(
-                        offer.getId());
-            }
-
-            // Delete remaining test records.
-            applicationRepository.deleteById(applicationId);
-
-            userRepository.deleteById(borrowerId);
-            userRepository.deleteById(staffId);
+            /*
+             * V11 enforces database-level immutability
+             * for loan offer audit records.
+             *
+             * Audit records cannot be updated, deleted,
+             * or truncated through ordinary SQL operations.
+             *
+             * Preserve committed audit records and their
+             * associated loan offers, applications and users.
+             *
+             * Each test execution uses unique UUIDs to
+             * prevent conflicts with previous executions.
+             *
+             * TODO: Introduce disposable test databases
+             * for complete test data isolation.
+             */
         }
     }
 }
