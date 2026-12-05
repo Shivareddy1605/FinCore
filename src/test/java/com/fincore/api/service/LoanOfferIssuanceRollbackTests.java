@@ -19,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,12 +29,16 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.reset;
 
 @SpringBootTest
 class LoanOfferIssuanceRollbackTests {
 
     @Autowired
     private LoanOfferService offerService;
+
+    @Autowired
+    private LoanOfferValidityPolicy validityPolicy;
 
     @Autowired
     private LoanApplicationRepository applicationRepository;
@@ -97,6 +103,8 @@ class LoanOfferIssuanceRollbackTests {
 
         UUID offerId = draft.getId();
 
+        assertNoValidityTimestamps(offerId);
+
         assertEquals(
                 "DRAFT",
                 getPersistedStatus(offerId)
@@ -116,8 +124,9 @@ class LoanOfferIssuanceRollbackTests {
 
         // 4. Simulate issuance audit insertion failure.
         //
-        // First verify that the offer status has already
-        // been written inside the service transaction.
+        // First verify that the offer status and validity
+        // timestamps have already been written inside
+        // the service transaction.
 
         doAnswer(invocation -> {
 
@@ -145,8 +154,14 @@ class LoanOfferIssuanceRollbackTests {
                     "Status must be written before audit insertion"
             );
 
+            assertPersistedValidity(offerId);
+
             System.out.println(
                     "Status before simulated audit failure: ISSUED"
+            );
+
+            System.out.println(
+                    "Validity timestamps before failure: PRESENT"
             );
 
             throw new DataIntegrityViolationException(
@@ -213,6 +228,8 @@ class LoanOfferIssuanceRollbackTests {
                 "Original creation audit must remain intact"
         );
 
+        assertNoValidityTimestamps(offerId);
+
         // 8. Verify original application status.
 
         String applicationStatus =
@@ -253,6 +270,14 @@ class LoanOfferIssuanceRollbackTests {
         );
 
         System.out.println(
+                "Committed issued_at after rollback: NULL"
+        );
+
+        System.out.println(
+                "Committed expires_at after rollback: NULL"
+        );
+
+        System.out.println(
                 "Committed ISSUED audit events: "
                         + auditCount(offerId, "ISSUED")
         );
@@ -281,6 +306,78 @@ class LoanOfferIssuanceRollbackTests {
                 "======================================"
         );
 
+        // 11. Remove the simulated failure and retry issuance.
+
+        reset(auditRepository);
+
+        LoanOffer retried =
+                offerService.issueOffer(
+                        staffId,
+                        offerId
+                );
+
+        assertEquals(
+                "ISSUED",
+                retried.getStatus()
+        );
+
+        assertEquals(
+                "ISSUED",
+                getPersistedStatus(offerId)
+        );
+
+        assertPersistedValidity(offerId);
+
+        assertEquals(
+                1L,
+                auditCount(offerId, "ISSUED")
+        );
+
+        assertEquals(
+                1L,
+                auditCount(offerId, "DRAFT_CREATED")
+        );
+
+        assertFinancialIntegrity(offerId);
+
+        System.out.println();
+
+        System.out.println(
+                "=== ISSUANCE RETRY VERIFICATION ==="
+        );
+
+        System.out.println(
+                "Retry status: ISSUED"
+        );
+
+        System.out.println(
+                "Issuance timestamp: PERSISTED"
+        );
+
+        System.out.println(
+                "Expiration timestamp: PERSISTED"
+        );
+
+        System.out.println(
+                "Configured validity duration: VERIFIED"
+        );
+
+        System.out.println(
+                "ISSUED audit events: 1"
+        );
+
+        System.out.println(
+                "Financial integrity: VERIFIED"
+        );
+
+        System.out.println(
+                "Validity timestamps rolled back and retry succeeded"
+        );
+
+        System.out.println(
+                "=================================="
+        );
+
         /*
          * Committed fixture records are intentionally
          * retained because V11 and V13 prohibit deleting
@@ -289,6 +386,93 @@ class LoanOfferIssuanceRollbackTests {
          * TODO: Disposable test database isolation.
          */
     }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VERIFICATION
+    // ==========================================
+
+    private record ValidityTimestamps(
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+    }
+
+    private ValidityTimestamps readValidity(
+            UUID offerId) {
+
+        return jdbcTemplate.queryForObject(
+                """
+                SELECT issued_at, expires_at
+                FROM loan_offers
+                WHERE id = ?
+                """,
+                (rs, rowNum) -> new ValidityTimestamps(
+                        rs.getObject(
+                                "issued_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "expires_at",
+                                OffsetDateTime.class
+                        )
+                ),
+                offerId
+        );
+    }
+
+    private void assertNoValidityTimestamps(
+            UUID offerId) {
+
+        ValidityTimestamps validity =
+                readValidity(offerId);
+
+        assertNotNull(validity);
+
+        assertNull(
+                validity.issuedAt(),
+                "Issuance timestamp must be NULL"
+        );
+
+        assertNull(
+                validity.expiresAt(),
+                "Expiration timestamp must be NULL"
+        );
+    }
+
+    private void assertPersistedValidity(
+            UUID offerId) {
+
+        ValidityTimestamps validity =
+                readValidity(offerId);
+
+        assertNotNull(validity);
+
+        assertNotNull(
+                validity.issuedAt()
+        );
+
+        assertNotNull(
+                validity.expiresAt()
+        );
+
+        assertTrue(
+                validity.expiresAt()
+                        .isAfter(validity.issuedAt())
+        );
+
+        assertEquals(
+                Duration.ofDays(
+                        validityPolicy.getValidityDays()
+                ),
+                Duration.between(
+                        validity.issuedAt(),
+                        validity.expiresAt()
+                )
+        );
+    }
+
+    // ==========================================
+    // FIXTURE HELPERS
+    // ==========================================
 
     private UUID createUser(String role) {
 
@@ -338,6 +522,10 @@ class LoanOfferIssuanceRollbackTests {
         return id;
     }
 
+    // ==========================================
+    // DATABASE STATUS VERIFICATION
+    // ==========================================
+
     private String getPersistedStatus(UUID offerId) {
 
         return jdbcTemplate.queryForObject(
@@ -372,6 +560,10 @@ class LoanOfferIssuanceRollbackTests {
 
         return count;
     }
+
+    // ==========================================
+    // FINANCIAL INTEGRITY VERIFICATION
+    // ==========================================
 
     private void assertFinancialIntegrity(
             UUID offerId) {

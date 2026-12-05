@@ -6,6 +6,9 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -18,64 +21,43 @@ public class LoanOffer {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @Column(
-            name = "application_id",
-            nullable = false,
-            updatable = false
-    )
+    @Column(name = "application_id", nullable = false, updatable = false)
     private UUID applicationId;
 
     @Column(nullable = false, updatable = false)
     private Integer version;
 
-    @Column(
-            name = "principal_amount",
-            nullable = false,
-            precision = 15,
-            scale = 2
-    )
+    @Column(name = "principal_amount", nullable = false, precision = 15, scale = 2)
     private BigDecimal principalAmount;
 
-    @Column(
-            name = "annual_interest_rate",
-            nullable = false,
-            precision = 7,
-            scale = 4
-    )
+    @Column(name = "annual_interest_rate", nullable = false, precision = 7, scale = 4)
     private BigDecimal annualInterestRate;
 
-    @Column(
-            name = "tenure_months",
-            nullable = false
-    )
+    @Column(name = "tenure_months", nullable = false)
     private Integer tenureMonths;
 
-    @Column(
-            name = "total_interest",
-            nullable = false,
-            precision = 15,
-            scale = 2
-    )
+    @Column(name = "total_interest", nullable = false, precision = 15, scale = 2)
     private BigDecimal totalInterest;
 
-    @Column(
-            name = "total_repayment",
-            nullable = false,
-            precision = 15,
-            scale = 2
-    )
+    @Column(name = "total_repayment", nullable = false, precision = 15, scale = 2)
     private BigDecimal totalRepayment;
 
     @Column(nullable = false, length = 20)
     private String status;
 
-    @Column(
-            name = "created_at",
-            nullable = false,
-            insertable = false,
-            updatable = false
-    )
+    @Generated(event = EventType.INSERT)
+    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private OffsetDateTime createdAt;
+
+    // ==========================================
+    // OFFER VALIDITY TIMESTAMPS
+    // ==========================================
+
+    @Column(name = "issued_at")
+    private OffsetDateTime issuedAt;
+
+    @Column(name = "expires_at")
+    private OffsetDateTime expiresAt;
 
     protected LoanOffer() {
         // Required by JPA.
@@ -114,6 +96,32 @@ public class LoanOffer {
         this.status = "ISSUED";
     }
 
+    public void issue(
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+
+        requireStatus("DRAFT", "issue");
+
+        if (issuedAt == null || expiresAt == null) {
+            throw new IllegalArgumentException(
+                    "Validity timestamps are required");
+        }
+
+        if (!expiresAt.isAfter(issuedAt)) {
+            throw new IllegalArgumentException(
+                    "Expiration must be after issuance");
+        }
+
+        if (createdAt != null && issuedAt.isBefore(createdAt)) {
+            throw new IllegalArgumentException(
+                    "Issuance cannot precede creation");
+        }
+
+        this.issuedAt = issuedAt;
+        this.expiresAt = expiresAt;
+        this.status = "ISSUED";
+    }
+
     public void accept() {
 
         requireStatus("ISSUED", "accept");
@@ -134,8 +142,7 @@ public class LoanOffer {
 
             throw new IllegalStateException(
                     "Cannot withdraw loan offer from status: "
-                            + status
-            );
+                            + status);
         }
 
         this.status = "WITHDRAWN";
@@ -152,8 +159,7 @@ public class LoanOffer {
                             + " loan offer from status: "
                             + this.status
                             + ". Required status: "
-                            + expectedStatus
-            );
+                            + expectedStatus);
         }
     }
 
@@ -235,5 +241,13 @@ public class LoanOffer {
 
     public OffsetDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public OffsetDateTime getIssuedAt() {
+        return issuedAt;
+    }
+
+    public OffsetDateTime getExpiresAt() {
+        return expiresAt;
     }
 }

@@ -2,9 +2,11 @@
 package com.fincore.api.config;
 
 import jakarta.servlet.DispatcherType;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -15,6 +17,7 @@ public class SecurityConfig {
 
         @Bean
         public PasswordEncoder passwordEncoder() {
+
                 return new BCryptPasswordEncoder();
         }
 
@@ -24,24 +27,58 @@ public class SecurityConfig {
 
                 http
 
+                                // =====================================
+                                // CSRF CONFIGURATION
+                                // =====================================
+
                                 .csrf(csrf -> csrf
                                                 .ignoringRequestMatchers(
                                                                 "/api/auth/register",
                                                                 "/api/auth/login",
+
+                                                                // Existing borrower endpoints.
                                                                 "/api/loan-applications",
                                                                 "/api/loan-applications/**",
-                                                                "/api/operations/loan-applications/**"))
+
+                                                                // Existing operations endpoints.
+                                                                "/api/operations/loan-applications/**",
+
+                                                                // New loan offer endpoints.
+                                                                "/api/operations/loan-offers/*/issue",
+                                                                "/api/loan-offers/*/accept"))
+
+                                // =====================================
+                                // AUTHENTICATION
+                                // =====================================
 
                                 .authorizeHttpRequests(auth -> auth
-                                                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                                                .requestMatchers("/api/health").permitAll()
+
+                                                .dispatcherTypeMatchers(
+                                                                DispatcherType.ERROR)
+                                                .permitAll()
+
+                                                .requestMatchers(
+                                                                "/api/health")
+                                                .permitAll()
+
                                                 .requestMatchers(
                                                                 HttpMethod.POST,
                                                                 "/api/auth/register",
                                                                 "/api/auth/login")
                                                 .permitAll()
+
                                                 .anyRequest().authenticated())
+
+                                // =====================================
+                                // DISABLE BASIC AUTHENTICATION
+                                // =====================================
+
                                 .httpBasic(basic -> basic.disable())
+
+                                // =====================================
+                                // JWT RESOURCE SERVER
+                                // =====================================
+
                                 .oauth2ResourceServer(oauth2 -> oauth2
                                                 .jwt(jwt -> {
                                                 }));

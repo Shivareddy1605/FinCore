@@ -16,12 +16,18 @@ import com.fincore.api.repository.LoanOfferAuditRepository;
 import com.fincore.api.repository.LoanOfferRepaymentScheduleRepository;
 import com.fincore.api.repository.UserAccountRepository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -42,14 +48,19 @@ public class LoanOfferService {
     private final LoanOfferRepaymentScheduleRepository
             repaymentScheduleRepository;
 
+    private final LoanOfferValidityPolicy validityPolicy;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
     public LoanOfferService(
             LoanApplicationRepository applicationRepository,
             LoanOfferRepository offerRepository,
             LoanCalculationService calculationService,
             UserAccountRepository userAccountRepository,
             LoanOfferAuditRepository auditRepository,
-            LoanOfferRepaymentScheduleRepository
-                    repaymentScheduleRepository) {
+            LoanOfferRepaymentScheduleRepository repaymentScheduleRepository,
+            LoanOfferValidityPolicy validityPolicy) {
 
         this.applicationRepository = applicationRepository;
 
@@ -63,6 +74,8 @@ public class LoanOfferService {
 
         this.repaymentScheduleRepository =
                 repaymentScheduleRepository;
+
+        this.validityPolicy = validityPolicy;
     }
 
     // ==========================================
@@ -167,8 +180,6 @@ public class LoanOfferService {
             UUID staffId,
             UUID offerId) {
 
-        // 1. Verify staff authorization.
-
         verifyActiveStaff(staffId);
 
         if (offerId == null) {
@@ -177,8 +188,6 @@ public class LoanOfferService {
                     HttpStatus.BAD_REQUEST,
                     "Offer ID is required");
         }
-
-        // 2. Identify the associated application.
 
         LoanOffer existingOffer =
                 offerRepository.findById(offerId)
@@ -192,9 +201,7 @@ public class LoanOfferService {
         UUID applicationId =
                 existingOffer.getApplicationId();
 
-        // 3. Acquire application-level lock first.
-        //
-        // Consistent locking order:
+        // Maintain consistent lock ordering:
         // Application -> Offer.
 
         LoanApplication application =
@@ -207,11 +214,6 @@ public class LoanOfferService {
                                 )
                         );
 
-        // 4. Acquire the offer-level lock.
-        //
-        // Read the current status through a scalar query
-        // to avoid using potentially stale managed state.
-
         LoanOffer offer =
                 offerRepository
                         .findByIdForUpdate(offerId)
@@ -221,8 +223,6 @@ public class LoanOfferService {
                                         "Loan offer not found"
                                 )
                         );
-
-        // Refresh the locked entity before validating it.
 
         entityManager.refresh(offer);
 
@@ -234,8 +234,6 @@ public class LoanOfferService {
                     "Loan offer application has changed");
         }
 
-        // 5. Verify application eligibility.
-
         if (!"APPROVED".equals(application.getStatus())) {
 
             throw new ResponseStatusException(
@@ -243,17 +241,12 @@ public class LoanOfferService {
                     "Only approved applications can have issued offers");
         }
 
-        // 6. Verify the current offer status.
-
         if (!offer.isDraft()) {
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Only draft loan offers can be issued");
         }
-
-        // 7. Prevent conflicting issued or accepted offers
-        // for the same loan application.
 
         List<LoanOffer> applicationOffers =
                 offerRepository
@@ -277,7 +270,149 @@ public class LoanOfferService {
                     "Application already has an issued or accepted offer");
         }
 
-        // 8. Verify mandatory schedule completeness.
+        long installmentCount =
+                repaymentScheduleRepository
+                        .countByOfferId(offerId);
+
+        if (installmentCount != offer.getTenureMonths()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer requires a complete repayment schedule");
+        }
+
+        // ==========================================
+        // ASSIGN CONTRACTUAL VALIDITY TIMESTAMPS
+        // ==========================================
+
+        OffsetDateTime issuedAt =
+                currentDatabaseTime();
+
+        OffsetDateTime expiresAt =
+                validityPolicy.calculateExpiration(
+                        issuedAt
+                );
+
+        offer.issue(
+                issuedAt,
+                expiresAt
+        );
+
+        LoanOffer issuedOffer =
+                offerRepository.saveAndFlush(offer);
+
+        LoanOfferAudit audit = new LoanOfferAudit(
+                UUID.randomUUID(),
+                issuedOffer.getId(),
+                staffId,
+                "ISSUED"
+        );
+
+        auditRepository.saveAndFlush(audit);
+
+        return issuedOffer;
+    }
+
+    // ==========================================
+    // ACCEPT LOAN OFFER
+    // ==========================================
+
+    @Transactional
+    public LoanOffer acceptOffer(
+            UUID borrowerId,
+            UUID offerId) {
+
+        verifyActiveBorrower(borrowerId);
+
+        if (offerId == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Offer ID is required");
+        }
+
+        LoanOffer existingOffer =
+                offerRepository.findById(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        UUID applicationId =
+                existingOffer.getApplicationId();
+
+        // Verify ownership before acquiring locks.
+
+        applicationRepository
+                .findByIdAndBorrowerId(
+                        applicationId,
+                        borrowerId
+                )
+                .orElseThrow(
+                        () -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Loan offer not found"
+                        )
+                );
+
+        // Maintain consistent lock ordering:
+        // Application -> Offer.
+
+        LoanApplication application =
+                applicationRepository
+                        .findByIdForUpdate(applicationId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        entityManager.refresh(application);
+
+        if (!borrowerId.equals(
+                application.getBorrowerId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Loan offer not found");
+        }
+
+        LoanOffer offer =
+                offerRepository
+                        .findByIdForUpdate(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        entityManager.refresh(offer);
+
+        if (!applicationId.equals(
+                offer.getApplicationId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Loan offer not found");
+        }
+
+        if (!"APPROVED".equals(application.getStatus())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only offers for approved applications can be accepted");
+        }
+
+        if (!offer.isIssued()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only issued loan offers can be accepted");
+        }
 
         long installmentCount =
                 repaymentScheduleRepository
@@ -290,37 +425,67 @@ public class LoanOfferService {
                     "Loan offer requires a complete repayment schedule");
         }
 
-        // 9. Perform the controlled lifecycle transition.
+        // Acceptance deadline enforcement will be added
+        // in a subsequent lifecycle checkpoint.
 
-        offer.issue();
+        offer.accept();
 
-        // V9 and V17 independently validate the update.
-
-        LoanOffer issuedOffer =
+        LoanOffer acceptedOffer =
                 offerRepository.saveAndFlush(offer);
-
-        // 10. Record the immutable issuance audit.
 
         LoanOfferAudit audit = new LoanOfferAudit(
                 UUID.randomUUID(),
-                issuedOffer.getId(),
-                staffId,
-                "ISSUED"
+                acceptedOffer.getId(),
+                borrowerId,
+                "ACCEPTED"
         );
 
         auditRepository.saveAndFlush(audit);
 
-        // 11. Both status and audit commit together.
-
-        return issuedOffer;
+        return acceptedOffer;
     }
 
     // ==========================================
-    // PERSISTENCE CONTEXT
+    // DATABASE WALL CLOCK
     // ==========================================
 
-    @jakarta.persistence.PersistenceContext
-    private jakarta.persistence.EntityManager entityManager;
+    private OffsetDateTime currentDatabaseTime() {
+
+        // Use PostgreSQL's wall clock rather than
+        // the transaction-start timestamp.
+
+        long epochMicros = ((Number) entityManager
+                .createNativeQuery(
+                        """
+                        SELECT CAST(
+                            EXTRACT(EPOCH FROM clock_timestamp())
+                            * 1000000 AS BIGINT
+                        )
+                        """
+                )
+                .getSingleResult())
+                .longValue();
+
+        long epochSeconds =
+                Math.floorDiv(
+                        epochMicros,
+                        1_000_000L
+                );
+
+        long remainingMicros =
+                Math.floorMod(
+                        epochMicros,
+                        1_000_000L
+                );
+
+        return OffsetDateTime.ofInstant(
+                Instant.ofEpochSecond(
+                        epochSeconds,
+                        remainingMicros * 1000L
+                ),
+                ZoneOffset.UTC
+        );
+    }
 
     // ==========================================
     // REPAYMENT SCHEDULE PERSISTENCE
@@ -341,7 +506,9 @@ public class LoanOfferService {
         }
 
         List<LoanOfferRepaymentSchedule> schedule =
-                new ArrayList<>(calculatedSchedule.size());
+                new ArrayList<>(
+                        calculatedSchedule.size()
+                );
 
         for (RepaymentInstallment installment
                 : calculatedSchedule) {
@@ -397,6 +564,38 @@ public class LoanOfferService {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Active operations or admin account required");
+        }
+    }
+
+    // ==========================================
+    // BORROWER AUTHORIZATION
+    // ==========================================
+
+    private void verifyActiveBorrower(UUID borrowerId) {
+
+        if (borrowerId == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Borrower account is required");
+        }
+
+        UserAccount borrower =
+                userAccountRepository
+                        .findById(borrowerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.FORBIDDEN,
+                                        "Borrower account is not available"
+                                )
+                        );
+
+        if (!"ACTIVE".equals(borrower.getStatus())
+                || !"BORROWER".equals(borrower.getRole())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Active borrower account required");
         }
     }
 }
