@@ -76,7 +76,7 @@ public class LoanOfferQueryService {
                         applicationId
                 )
                 .stream()
-                .map(this::toResponse)
+                .map(LoanOfferResponse::from)
                 .toList();
     }
 
@@ -110,7 +110,7 @@ public class LoanOfferQueryService {
                 )
                 .stream()
                 .filter(this::isBorrowerVisible)
-                .map(this::toResponse)
+                .map(LoanOfferResponse::from)
                 .toList();
     }
 
@@ -129,7 +129,7 @@ public class LoanOfferQueryService {
                 offerId
         );
 
-        return toResponse(offer);
+        return LoanOfferResponse.from(offer);
     }
 
     // ==========================================
@@ -311,25 +311,5 @@ public class LoanOfferQueryService {
                     "Active borrower account required"
             );
         }
-    }
-
-    // ==========================================
-    // ENTITY TO RESPONSE DTO
-    // ==========================================
-
-    private LoanOfferResponse toResponse(LoanOffer offer) {
-
-        return new LoanOfferResponse(
-                offer.getId(),
-                offer.getApplicationId(),
-                offer.getVersion(),
-                offer.getPrincipalAmount(),
-                offer.getAnnualInterestRate(),
-                offer.getTenureMonths(),
-                offer.getTotalInterest(),
-                offer.getTotalRepayment(),
-                offer.getStatus(),
-                offer.getCreatedAt()
-        );
     }
 }

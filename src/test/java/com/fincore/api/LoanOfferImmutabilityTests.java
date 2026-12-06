@@ -23,6 +23,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.time.OffsetDateTime;
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,12 +62,17 @@ class LoanOfferImmutabilityTests {
 
     private static final int TENURE = 12;
 
-    // TEST 1: Issued financial terms must remain immutable.
+    // ==========================================
+    // TEST 1: ISSUED FINANCIAL IMMUTABILITY
+    // ==========================================
 
     @Test
     void issuedOfferFinancialTermsCannotBeChanged() {
 
         UUID offerId = createIssuedOffer();
+
+        ValiditySnapshot originalValidity =
+                readValidity(offerId);
 
         assertTriggerRejects(
                 """
@@ -102,14 +109,24 @@ class LoanOfferImmutabilityTests {
         assertCompleteSchedule(offerId);
 
         assertEquals("ISSUED", getStatus(offerId));
+
+        assertEquals(
+                originalValidity,
+                readValidity(offerId)
+        );
     }
 
-    // TEST 2: Issued offers cannot be deleted.
+    // ==========================================
+    // TEST 2: ISSUED OFFER DELETION PROTECTION
+    // ==========================================
 
     @Test
     void issuedOfferCannotBeDeleted() {
 
         UUID offerId = createIssuedOffer();
+
+        ValiditySnapshot originalValidity =
+                readValidity(offerId);
 
         assertTriggerRejects(
                 "DELETE FROM loan_offers WHERE id = ?",
@@ -132,14 +149,24 @@ class LoanOfferImmutabilityTests {
         assertEquals(1L, remaining.longValue());
 
         assertCompleteSchedule(offerId);
+
+        assertEquals(
+                originalValidity,
+                readValidity(offerId)
+        );
     }
 
-    // TEST 3: Invalid lifecycle transitions remain prohibited.
+    // ==========================================
+    // TEST 3: INVALID LIFECYCLE TRANSITIONS
+    // ==========================================
 
     @Test
     void invalidOfferStatusTransitionsAreRejected() {
 
         UUID offerId = createIssuedOffer();
+
+        ValiditySnapshot originalValidity =
+                readValidity(offerId);
 
         assertTriggerRejects(
                 """
@@ -164,19 +191,36 @@ class LoanOfferImmutabilityTests {
         assertEquals("ISSUED", getStatus(offerId));
 
         assertCompleteSchedule(offerId);
+
+        assertEquals(
+                originalValidity,
+                readValidity(offerId)
+        );
     }
 
-    // TEST 4: Financial terms cannot change during issuance.
+    // ==========================================
+    // TEST 4: FINANCIAL TERMS DURING ISSUANCE
+    // ==========================================
 
     @Test
     void draftOfferTermsCannotChangeDuringIssuance() {
 
         UUID offerId = createDraftWithSchedule();
 
+        assertNoValidityTimestamps(offerId);
+
+        // Supply valid timestamps deliberately.
+        // The operation must fail because financial
+        // terms are being changed, not because
+        // issuance timestamps are missing.
+
         assertTriggerRejects(
                 """
                 UPDATE loan_offers
                 SET status = 'ISSUED',
+                    issued_at = statement_timestamp(),
+                    expires_at = statement_timestamp()
+                        + INTERVAL '168 hours',
                     principal_amount = 90000.00
                 WHERE id = ?
                 """,
@@ -185,6 +229,8 @@ class LoanOfferImmutabilityTests {
         );
 
         assertEquals("DRAFT", getStatus(offerId));
+
+        assertNoValidityTimestamps(offerId);
 
         assertOriginalFinancialTerms(offerId);
 
@@ -199,9 +245,13 @@ class LoanOfferImmutabilityTests {
         assertOriginalFinancialTerms(offerId);
 
         assertCompleteSchedule(offerId);
+
+        assertValidIssuanceTimestamps(offerId);
     }
 
-    // Create a financially reconciled DRAFT fixture.
+    // ==========================================
+    // CREATE FINANCIALLY VALID DRAFT
+    // ==========================================
 
     private UUID createDraftWithSchedule() {
 
@@ -214,7 +264,9 @@ class LoanOfferImmutabilityTests {
         );
 
         UUID borrowerId = UUID.randomUUID();
+
         UUID applicationId = UUID.randomUUID();
+
         UUID offerId = UUID.randomUUID();
 
         UserAccount borrower =
@@ -263,8 +315,6 @@ class LoanOfferImmutabilityTests {
 
         offerRepository.saveAndFlush(offer);
 
-        // Reconstruct a financially valid repayment schedule.
-
         int inserted =
                 backfillService.backfillOffer(offerId);
 
@@ -275,6 +325,8 @@ class LoanOfferImmutabilityTests {
         assertOriginalFinancialTerms(offerId);
 
         assertEquals("DRAFT", getStatus(offerId));
+
+        assertNoValidityTimestamps(offerId);
 
         return offerId;
     }
@@ -288,12 +340,19 @@ class LoanOfferImmutabilityTests {
         return offerId;
     }
 
+    // ==========================================
+    // TIMESTAMP-AWARE DIRECT SQL ISSUANCE
+    // ==========================================
+
     private void issueOffer(UUID offerId) {
 
         int updated = jdbcTemplate.update(
                 """
                 UPDATE loan_offers
-                SET status = 'ISSUED'
+                SET status = 'ISSUED',
+                    issued_at = statement_timestamp(),
+                    expires_at = statement_timestamp()
+                        + INTERVAL '168 hours'
                 WHERE id = ?
                   AND status = 'DRAFT'
                 """,
@@ -303,7 +362,96 @@ class LoanOfferImmutabilityTests {
         assertEquals(1, updated);
 
         assertEquals("ISSUED", getStatus(offerId));
+
+        assertValidIssuanceTimestamps(offerId);
     }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VERIFICATION
+    // ==========================================
+
+    private record ValiditySnapshot(
+            OffsetDateTime createdAt,
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+    }
+
+    private ValiditySnapshot readValidity(UUID offerId) {
+
+        return jdbcTemplate.queryForObject(
+                """
+                SELECT created_at, issued_at, expires_at
+                FROM loan_offers
+                WHERE id = ?
+                """,
+                (rs, rowNum) -> new ValiditySnapshot(
+                        rs.getObject(
+                                "created_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "issued_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "expires_at",
+                                OffsetDateTime.class
+                        )
+                ),
+                offerId
+        );
+    }
+
+    private void assertNoValidityTimestamps(UUID offerId) {
+
+        ValiditySnapshot snapshot =
+                readValidity(offerId);
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNull(snapshot.issuedAt());
+
+        assertNull(snapshot.expiresAt());
+    }
+
+    private void assertValidIssuanceTimestamps(
+            UUID offerId) {
+
+        ValiditySnapshot snapshot =
+                readValidity(offerId);
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNotNull(snapshot.issuedAt());
+
+        assertNotNull(snapshot.expiresAt());
+
+        assertFalse(
+                snapshot.issuedAt()
+                        .isBefore(snapshot.createdAt())
+        );
+
+        assertTrue(
+                snapshot.expiresAt()
+                        .isAfter(snapshot.issuedAt())
+        );
+
+        assertEquals(
+                Duration.ofDays(7),
+                Duration.between(
+                        snapshot.issuedAt(),
+                        snapshot.expiresAt()
+                )
+        );
+    }
+
+    // ==========================================
+    // DATABASE STATUS VERIFICATION
+    // ==========================================
 
     private String getStatus(UUID offerId) {
 
@@ -317,6 +465,10 @@ class LoanOfferImmutabilityTests {
                 offerId
         );
     }
+
+    // ==========================================
+    // FINANCIAL TERMS VERIFICATION
+    // ==========================================
 
     private void assertOriginalFinancialTerms(
             UUID offerId) {
@@ -389,6 +541,10 @@ class LoanOfferImmutabilityTests {
         assertMoneyEquals(TOTAL_REPAYMENT, repayment);
     }
 
+    // ==========================================
+    // REPAYMENT SCHEDULE VERIFICATION
+    // ==========================================
+
     private void assertCompleteSchedule(UUID offerId) {
 
         Long count = jdbcTemplate.queryForObject(
@@ -459,6 +615,10 @@ class LoanOfferImmutabilityTests {
 
         assertMoneyEquals(BigDecimal.ZERO, finalBalance);
     }
+
+    // ==========================================
+    // DATABASE TRIGGER REJECTION VERIFICATION
+    // ==========================================
 
     private void assertTriggerRejects(
             String sql,

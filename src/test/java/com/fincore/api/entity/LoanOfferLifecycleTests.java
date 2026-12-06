@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +28,12 @@ class LoanOfferLifecycleTests {
             new BigDecimal("106618.53");
 
     private static final int TENURE = 12;
+
+    private static final OffsetDateTime ISSUED_AT =
+            OffsetDateTime.parse("2026-12-06T10:00:00Z");
+
+    private static final OffsetDateTime EXPIRES_AT =
+            ISSUED_AT.plusDays(7);
 
     // ==========================================
     // VALID LIFECYCLE TRANSITIONS
@@ -53,6 +60,19 @@ class LoanOfferLifecycleTests {
                 expectedStatus,
                 offer.getStatus()
         );
+
+        if ("issue".equals(operation)) {
+
+            assertEquals(
+                    ISSUED_AT,
+                    offer.getIssuedAt()
+            );
+
+            assertEquals(
+                    EXPIRES_AT,
+                    offer.getExpiresAt()
+            );
+        }
 
         assertFinancialTermsUnchanged(offer);
     }
@@ -88,6 +108,12 @@ class LoanOfferLifecycleTests {
 
         LoanOffer offer = createOffer(initialStatus);
 
+        OffsetDateTime originalIssuedAt =
+                offer.getIssuedAt();
+
+        OffsetDateTime originalExpiresAt =
+                offer.getExpiresAt();
+
         IllegalStateException exception =
                 assertThrows(
                         IllegalStateException.class,
@@ -104,11 +130,19 @@ class LoanOfferLifecycleTests {
                         .contains(initialStatus)
         );
 
-        // A rejected operation must not alter the status.
-
         assertEquals(
                 initialStatus,
                 offer.getStatus()
+        );
+
+        assertEquals(
+                originalIssuedAt,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                originalExpiresAt,
+                offer.getExpiresAt()
         );
 
         assertFinancialTermsUnchanged(offer);
@@ -202,11 +236,28 @@ class LoanOfferLifecycleTests {
 
         assertFalse(offer.isTerminal());
 
-        offer.issue();
+        assertNull(offer.getIssuedAt());
+
+        assertNull(offer.getExpiresAt());
+
+        offer.issue(
+                ISSUED_AT,
+                EXPIRES_AT
+        );
 
         assertTrue(offer.isIssued());
 
         assertFalse(offer.isTerminal());
+
+        assertEquals(
+                ISSUED_AT,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                EXPIRES_AT,
+                offer.getExpiresAt()
+        );
 
         offer.accept();
 
@@ -225,6 +276,187 @@ class LoanOfferLifecycleTests {
                 originalVersion,
                 offer.getVersion()
         );
+
+        assertEquals(
+                ISSUED_AT,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                EXPIRES_AT,
+                offer.getExpiresAt()
+        );
+
+        assertFinancialTermsUnchanged(offer);
+    }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VALIDATION
+    // ==========================================
+
+    @Test
+    void shouldRejectNullIssuanceTimestamp() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> offer.issue(
+                        null,
+                        EXPIRES_AT
+                )
+        );
+
+        assertUnissuedDraft(offer);
+    }
+
+    @Test
+    void shouldRejectNullExpirationTimestamp() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> offer.issue(
+                        ISSUED_AT,
+                        null
+                )
+        );
+
+        assertUnissuedDraft(offer);
+    }
+
+    @Test
+    void shouldRejectExpirationEqualToIssuance() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> offer.issue(
+                        ISSUED_AT,
+                        ISSUED_AT
+                )
+        );
+
+        assertUnissuedDraft(offer);
+    }
+
+    @Test
+    void shouldRejectExpirationBeforeIssuance() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> offer.issue(
+                        ISSUED_AT,
+                        ISSUED_AT.minusSeconds(1)
+                )
+        );
+
+        assertUnissuedDraft(offer);
+    }
+
+    @Test
+    void duplicateIssuanceCannotChangeTimestamps() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        offer.issue(
+                ISSUED_AT,
+                EXPIRES_AT
+        );
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> offer.issue(
+                        ISSUED_AT.plusDays(1),
+                        EXPIRES_AT.plusDays(1)
+                )
+        );
+
+        assertTrue(offer.isIssued());
+
+        assertEquals(
+                ISSUED_AT,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                EXPIRES_AT,
+                offer.getExpiresAt()
+        );
+
+        assertFinancialTermsUnchanged(offer);
+    }
+
+    @Test
+    void expirationPreservesValidityTimestamps() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        offer.issue(
+                ISSUED_AT,
+                EXPIRES_AT
+        );
+
+        offer.expire();
+
+        assertTrue(offer.isExpired());
+
+        assertEquals(
+                ISSUED_AT,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                EXPIRES_AT,
+                offer.getExpiresAt()
+        );
+
+        assertFinancialTermsUnchanged(offer);
+    }
+
+    @Test
+    void withdrawalPreservesIssuedValidityTimestamps() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        offer.issue(
+                ISSUED_AT,
+                EXPIRES_AT
+        );
+
+        offer.withdraw();
+
+        assertTrue(offer.isWithdrawn());
+
+        assertEquals(
+                ISSUED_AT,
+                offer.getIssuedAt()
+        );
+
+        assertEquals(
+                EXPIRES_AT,
+                offer.getExpiresAt()
+        );
+
+        assertFinancialTermsUnchanged(offer);
+    }
+
+    @Test
+    void withdrawingDraftDoesNotAssignTimestamps() {
+
+        LoanOffer offer = createOffer("DRAFT");
+
+        offer.withdraw();
+
+        assertTrue(offer.isWithdrawn());
+
+        assertNull(offer.getIssuedAt());
+
+        assertNull(offer.getExpiresAt());
 
         assertFinancialTermsUnchanged(offer);
     }
@@ -254,7 +486,10 @@ class LoanOfferLifecycleTests {
 
         switch (operation) {
 
-            case "issue" -> offer.issue();
+            case "issue" -> offer.issue(
+                    ISSUED_AT,
+                    EXPIRES_AT
+            );
 
             case "accept" -> offer.accept();
 
@@ -266,6 +501,17 @@ class LoanOfferLifecycleTests {
                     "Unsupported operation: " + operation
             );
         }
+    }
+
+    private void assertUnissuedDraft(LoanOffer offer) {
+
+        assertTrue(offer.isDraft());
+
+        assertNull(offer.getIssuedAt());
+
+        assertNull(offer.getExpiresAt());
+
+        assertFinancialTermsUnchanged(offer);
     }
 
     private void assertFinancialTermsUnchanged(
@@ -281,11 +527,6 @@ class LoanOfferLifecycleTests {
                 offer.getAnnualInterestRate()
         );
 
-        assertEquals(
-                TENURE,
-                offer.getTenureMonths()
-        );
-
         assertMoneyEquals(
                 TOTAL_INTEREST,
                 offer.getTotalInterest()
@@ -294,6 +535,11 @@ class LoanOfferLifecycleTests {
         assertMoneyEquals(
                 TOTAL_REPAYMENT,
                 offer.getTotalRepayment()
+        );
+
+        assertEquals(
+                TENURE,
+                offer.getTenureMonths()
         );
 
         assertEquals(1, offer.getVersion());

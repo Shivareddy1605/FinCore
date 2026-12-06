@@ -21,37 +21,65 @@ public class LoanOffer {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "application_id", nullable = false, updatable = false)
+    @Column(
+            name = "application_id",
+            nullable = false,
+            updatable = false
+    )
     private UUID applicationId;
 
     @Column(nullable = false, updatable = false)
     private Integer version;
 
-    @Column(name = "principal_amount", nullable = false, precision = 15, scale = 2)
+    @Column(
+            name = "principal_amount",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal principalAmount;
 
-    @Column(name = "annual_interest_rate", nullable = false, precision = 7, scale = 4)
+    @Column(
+            name = "annual_interest_rate",
+            nullable = false,
+            precision = 7,
+            scale = 4
+    )
     private BigDecimal annualInterestRate;
 
-    @Column(name = "tenure_months", nullable = false)
+    @Column(
+            name = "tenure_months",
+            nullable = false
+    )
     private Integer tenureMonths;
 
-    @Column(name = "total_interest", nullable = false, precision = 15, scale = 2)
+    @Column(
+            name = "total_interest",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal totalInterest;
 
-    @Column(name = "total_repayment", nullable = false, precision = 15, scale = 2)
+    @Column(
+            name = "total_repayment",
+            nullable = false,
+            precision = 15,
+            scale = 2
+    )
     private BigDecimal totalRepayment;
 
     @Column(nullable = false, length = 20)
     private String status;
 
     @Generated(event = EventType.INSERT)
-    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
+    @Column(
+            name = "created_at",
+            nullable = false,
+            insertable = false,
+            updatable = false
+    )
     private OffsetDateTime createdAt;
-
-    // ==========================================
-    // OFFER VALIDITY TIMESTAMPS
-    // ==========================================
 
     @Column(name = "issued_at")
     private OffsetDateTime issuedAt;
@@ -86,15 +114,8 @@ public class LoanOffer {
     }
 
     // ==========================================
-    // CONTROLLED LIFECYCLE METHODS
+    // CONTROLLED ISSUANCE
     // ==========================================
-
-    public void issue() {
-
-        requireStatus("DRAFT", "issue");
-
-        this.status = "ISSUED";
-    }
 
     public void issue(
             OffsetDateTime issuedAt,
@@ -103,24 +124,43 @@ public class LoanOffer {
         requireStatus("DRAFT", "issue");
 
         if (issuedAt == null || expiresAt == null) {
+
             throw new IllegalArgumentException(
-                    "Validity timestamps are required");
+                    "Validity timestamps are required"
+            );
         }
 
         if (!expiresAt.isAfter(issuedAt)) {
+
             throw new IllegalArgumentException(
-                    "Expiration must be after issuance");
+                    "Expiration must be after issuance"
+            );
         }
 
-        if (createdAt != null && issuedAt.isBefore(createdAt)) {
+        if (createdAt != null
+                && issuedAt.isBefore(createdAt)) {
+
             throw new IllegalArgumentException(
-                    "Issuance cannot precede creation");
+                    "Issuance cannot precede creation"
+            );
+        }
+
+        if (this.issuedAt != null
+                || this.expiresAt != null) {
+
+            throw new IllegalStateException(
+                    "Offer validity timestamps are already assigned"
+            );
         }
 
         this.issuedAt = issuedAt;
         this.expiresAt = expiresAt;
         this.status = "ISSUED";
     }
+
+    // ==========================================
+    // CONTROLLED LIFECYCLE TRANSITIONS
+    // ==========================================
 
     public void accept() {
 
@@ -142,7 +182,8 @@ public class LoanOffer {
 
             throw new IllegalStateException(
                     "Cannot withdraw loan offer from status: "
-                            + status);
+                            + status
+            );
         }
 
         this.status = "WITHDRAWN";
@@ -159,7 +200,8 @@ public class LoanOffer {
                             + " loan offer from status: "
                             + this.status
                             + ". Required status: "
-                            + expectedStatus);
+                            + expectedStatus
+            );
         }
     }
 
@@ -168,27 +210,22 @@ public class LoanOffer {
     // ==========================================
 
     public boolean isDraft() {
-
         return "DRAFT".equals(status);
     }
 
     public boolean isIssued() {
-
         return "ISSUED".equals(status);
     }
 
     public boolean isAccepted() {
-
         return "ACCEPTED".equals(status);
     }
 
     public boolean isExpired() {
-
         return "EXPIRED".equals(status);
     }
 
     public boolean isWithdrawn() {
-
         return "WITHDRAWN".equals(status);
     }
 

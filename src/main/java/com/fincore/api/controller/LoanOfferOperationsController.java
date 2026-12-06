@@ -71,7 +71,7 @@ public class LoanOfferOperationsController {
 
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(toResponse(offer));
+                .body(LoanOfferResponse.from(offer));
     }
 
     // ==========================================
@@ -115,28 +115,41 @@ public class LoanOfferOperationsController {
                 );
 
         return ResponseEntity.ok(
-                toResponse(issuedOffer)
+                LoanOfferResponse.from(issuedOffer)
         );
     }
 
     // ==========================================
-    // ENTITY TO RESPONSE DTO
+    // WITHDRAW LOAN OFFER
     // ==========================================
 
-    private LoanOfferResponse toResponse(
-            LoanOffer offer) {
+    @PostMapping(
+            "/loan-offers/{offerId}/withdraw"
+    )
+    public ResponseEntity<LoanOfferResponse> withdrawOffer(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID offerId) {
 
-        return new LoanOfferResponse(
-                offer.getId(),
-                offer.getApplicationId(),
-                offer.getVersion(),
-                offer.getPrincipalAmount(),
-                offer.getAnnualInterestRate(),
-                offer.getTenureMonths(),
-                offer.getTotalInterest(),
-                offer.getTotalRepayment(),
-                offer.getStatus(),
-                offer.getCreatedAt()
+        // Obtain the authenticated staff identity
+        // from the validated JWT subject.
+
+        UUID staffId =
+                UUID.fromString(jwt.getSubject());
+
+        // The service independently verifies
+        // account status, role and offer eligibility.
+
+        LoanOffer withdrawnOffer =
+                offerService.withdrawOffer(
+                        staffId,
+                        offerId
+                );
+
+        // Return the persisted withdrawal state
+        // using the existing response contract.
+
+        return ResponseEntity.ok(
+                LoanOfferResponse.from(withdrawnOffer)
         );
     }
 }

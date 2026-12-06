@@ -425,8 +425,11 @@ public class LoanOfferService {
                     "Loan offer requires a complete repayment schedule");
         }
 
-        // Acceptance deadline enforcement will be added
-        // in a subsequent lifecycle checkpoint.
+        // ==========================================
+        // ENFORCE ACCEPTANCE DEADLINE
+        // ==========================================
+
+        verifyAcceptanceDeadline(offer);
 
         offer.accept();
 
@@ -446,13 +449,311 @@ public class LoanOfferService {
     }
 
     // ==========================================
+    // WITHDRAW LOAN OFFER
+    // ==========================================
+
+    @Transactional
+    public LoanOffer withdrawOffer(
+            UUID staffId,
+            UUID offerId) {
+
+        // Only active operations or admin
+        // accounts may withdraw loan offers.
+
+        verifyActiveStaff(staffId);
+
+        if (offerId == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Offer ID is required");
+        }
+
+        LoanOffer existingOffer =
+                offerRepository.findById(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        UUID applicationId =
+                existingOffer.getApplicationId();
+
+        // ==========================================
+        // ACQUIRE APPLICATION LOCK FIRST
+        // ==========================================
+
+        applicationRepository
+                .findByIdForUpdate(applicationId)
+                .orElseThrow(
+                        () -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Loan application not found"
+                        )
+                );
+
+        // ==========================================
+        // ACQUIRE OFFER LOCK SECOND
+        // ==========================================
+
+        LoanOffer offer =
+                offerRepository
+                        .findByIdForUpdate(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        entityManager.refresh(offer);
+
+        if (!applicationId.equals(
+                offer.getApplicationId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer application has changed");
+        }
+
+        // ==========================================
+        // VALIDATE WITHDRAWAL ELIGIBILITY
+        // ==========================================
+
+        if (!offer.isDraft() && !offer.isIssued()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only draft or issued loan offers can be withdrawn");
+        }
+
+        // Withdrawal does not require an approved
+        // application or an unexpired deadline.
+
+        offer.withdraw();
+
+        LoanOffer withdrawnOffer =
+                offerRepository.saveAndFlush(offer);
+
+        LoanOfferAudit audit = new LoanOfferAudit(
+                UUID.randomUUID(),
+                withdrawnOffer.getId(),
+                staffId,
+                "WITHDRAWN"
+        );
+
+        auditRepository.saveAndFlush(audit);
+
+        return withdrawnOffer;
+    }
+
+    // ==========================================
+    // EXPIRE LOAN OFFER
+    // ==========================================
+
+    @Transactional
+    public LoanOffer expireOffer(
+            UUID staffId,
+            UUID offerId) {
+
+        // Manual expiration requires an active
+        // operations or admin account.
+
+        verifyActiveStaff(staffId);
+
+        if (offerId == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Offer ID is required");
+        }
+
+        LoanOffer existingOffer =
+                offerRepository.findById(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        UUID applicationId =
+                existingOffer.getApplicationId();
+
+        // ==========================================
+        // ACQUIRE APPLICATION LOCK FIRST
+        // ==========================================
+
+        applicationRepository
+                .findByIdForUpdate(applicationId)
+                .orElseThrow(
+                        () -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Loan application not found"
+                        )
+                );
+
+        // ==========================================
+        // ACQUIRE OFFER LOCK SECOND
+        // ==========================================
+
+        LoanOffer offer =
+                offerRepository
+                        .findByIdForUpdate(offerId)
+                        .orElseThrow(
+                                () -> new ResponseStatusException(
+                                        HttpStatus.NOT_FOUND,
+                                        "Loan offer not found"
+                                )
+                        );
+
+        entityManager.refresh(offer);
+
+        if (!applicationId.equals(
+                offer.getApplicationId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer application has changed");
+        }
+
+        // ==========================================
+        // VALIDATE EXPIRATION ELIGIBILITY
+        // ==========================================
+
+        // Only issued offers may expire.
+        //
+        // Draft and terminal offers cannot undergo
+        // an expiration transition.
+
+        if (!offer.isIssued()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only issued loan offers can be expired");
+        }
+
+        // Validate the original persisted deadline
+        // after acquiring both database locks.
+
+        verifyExpirationDeadline(offer);
+
+        // Expiration is independent of the current
+        // application approval status.
+        //
+        // No financial terms, repayment schedules
+        // or validity timestamps are modified.
+
+        offer.expire();
+
+        // ==========================================
+        // PERSIST EXPIRATION
+        // ==========================================
+
+        LoanOffer expiredOffer =
+                offerRepository.saveAndFlush(offer);
+
+        // ==========================================
+        // RECORD EXPIRATION AUDIT
+        // ==========================================
+
+        LoanOfferAudit audit = new LoanOfferAudit(
+                UUID.randomUUID(),
+                expiredOffer.getId(),
+                staffId,
+                "EXPIRED"
+        );
+
+        auditRepository.saveAndFlush(audit);
+
+        // Status and audit insertion are atomic.
+        //
+        // Failure of either operation rolls back
+        // the entire expiration transaction.
+
+        return expiredOffer;
+    }
+
+    // ==========================================
+    // ACCEPTANCE DEADLINE VERIFICATION
+    // ==========================================
+
+    private void verifyAcceptanceDeadline(
+            LoanOffer offer) {
+
+        OffsetDateTime expiresAt =
+                offer.getExpiresAt();
+
+        // Historical offers may not have a known
+        // contractual expiration deadline.
+
+        if (expiresAt == null) {
+
+            return;
+        }
+
+        OffsetDateTime currentTime =
+                currentDatabaseTime();
+
+        if (validityPolicy.isExpired(
+                expiresAt,
+                currentTime)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer acceptance deadline has expired"
+            );
+        }
+    }
+
+    // ==========================================
+    // EXPIRATION DEADLINE VERIFICATION
+    // ==========================================
+
+    private void verifyExpirationDeadline(
+            LoanOffer offer) {
+
+        OffsetDateTime expiresAt =
+                offer.getExpiresAt();
+
+        // Never invent an expiration deadline for
+        // a historical offer without one.
+
+        if (expiresAt == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer has no expiration deadline"
+            );
+        }
+
+        // Use actual PostgreSQL time after locking,
+        // not the transaction-start timestamp.
+
+        OffsetDateTime currentTime =
+                currentDatabaseTime();
+
+        // Expiration is allowed exactly at or
+        // after the persisted contractual deadline.
+
+        if (!validityPolicy.isExpired(
+                expiresAt,
+                currentTime)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Loan offer expiration deadline has not been reached"
+            );
+        }
+    }
+
+    // ==========================================
     // DATABASE WALL CLOCK
     // ==========================================
 
     private OffsetDateTime currentDatabaseTime() {
-
-        // Use PostgreSQL's wall clock rather than
-        // the transaction-start timestamp.
 
         long epochMicros = ((Number) entityManager
                 .createNativeQuery(

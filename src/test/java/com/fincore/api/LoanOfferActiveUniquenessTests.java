@@ -1,6 +1,8 @@
 
 package com.fincore.api;
 
+import com.fincore.api.dto.LoanCalculationResult;
+
 import com.fincore.api.entity.LoanApplication;
 import com.fincore.api.entity.LoanOffer;
 import com.fincore.api.entity.UserAccount;
@@ -9,6 +11,8 @@ import com.fincore.api.repository.LoanApplicationRepository;
 import com.fincore.api.repository.UserAccountRepository;
 
 import com.fincore.api.service.LoanOfferService;
+import com.fincore.api.service.LoanCalculationService;
+import com.fincore.api.service.LoanOfferScheduleBackfillService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +27,8 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,6 +47,12 @@ class LoanOfferActiveUniquenessTests {
     private UserAccountRepository userRepository;
 
     @Autowired
+    private LoanCalculationService calculationService;
+
+    @Autowired
+    private LoanOfferScheduleBackfillService backfillService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     private UUID borrowerId;
@@ -57,6 +69,21 @@ class LoanOfferActiveUniquenessTests {
 
     private static final String INDEX_NAME =
             "uq_loan_offers_single_active_offer";
+
+    private static final String ISSUE_SQL = """
+            UPDATE loan_offers
+            SET status = ?,
+                issued_at = statement_timestamp(),
+                expires_at = statement_timestamp()
+                    + INTERVAL '168 hours'
+            WHERE id = ?
+            """;
+
+    private static final String STATUS_UPDATE_SQL = """
+            UPDATE loan_offers
+            SET status = ?
+            WHERE id = ?
+            """;
 
     @BeforeEach
     void setUp() {
@@ -105,10 +132,7 @@ class LoanOfferActiveUniquenessTests {
                         INDEX_NAME
                 );
 
-        assertEquals(
-                Boolean.TRUE,
-                validIndex
-        );
+        assertEquals(Boolean.TRUE, validIndex);
     }
 
     // ==========================================
@@ -149,6 +173,12 @@ class LoanOfferActiveUniquenessTests {
         assertEquals(2, second.getVersion());
 
         assertEquals(3, third.getVersion());
+
+        assertNoValidityTimestamps(first.getId());
+
+        assertNoValidityTimestamps(second.getId());
+
+        assertNoValidityTimestamps(third.getId());
     }
 
     // ==========================================
@@ -178,6 +208,10 @@ class LoanOfferActiveUniquenessTests {
                 1L,
                 activeOfferCount(applicationId)
         );
+
+        assertValidIssuanceTimestamps(first.getId());
+
+        assertNoValidityTimestamps(second.getId());
     }
 
     // ==========================================
@@ -192,6 +226,9 @@ class LoanOfferActiveUniquenessTests {
         LoanOffer second = createDraft(applicationId);
 
         updateStatus(first.getId(), "ISSUED");
+
+        ValiditySnapshot originalValidity =
+                readValidity(first.getId());
 
         assertUniqueViolation(
                 second.getId(),
@@ -216,6 +253,13 @@ class LoanOfferActiveUniquenessTests {
         assertSchedulePreserved(first.getId());
 
         assertSchedulePreserved(second.getId());
+
+        assertEquals(
+                originalValidity,
+                readValidity(first.getId())
+        );
+
+        assertNoValidityTimestamps(second.getId());
     }
 
     // ==========================================
@@ -233,6 +277,9 @@ class LoanOfferActiveUniquenessTests {
 
         updateStatus(first.getId(), "ACCEPTED");
 
+        ValiditySnapshot originalValidity =
+                readValidity(first.getId());
+
         assertUniqueViolation(
                 second.getId(),
                 "ISSUED"
@@ -256,6 +303,13 @@ class LoanOfferActiveUniquenessTests {
         assertSchedulePreserved(first.getId());
 
         assertSchedulePreserved(second.getId());
+
+        assertEquals(
+                originalValidity,
+                readValidity(first.getId())
+        );
+
+        assertNoValidityTimestamps(second.getId());
     }
 
     // ==========================================
@@ -268,6 +322,9 @@ class LoanOfferActiveUniquenessTests {
         LoanOffer offer = createDraft(applicationId);
 
         updateStatus(offer.getId(), "ISSUED");
+
+        ValiditySnapshot originalValidity =
+                readValidity(offer.getId());
 
         updateStatus(offer.getId(), "ACCEPTED");
 
@@ -282,22 +339,59 @@ class LoanOfferActiveUniquenessTests {
         );
 
         assertSchedulePreserved(offer.getId());
+
+        assertEquals(
+                originalValidity,
+                readValidity(offer.getId())
+        );
     }
 
     // ==========================================
     // TEST 7: EXPIRED OFFER RELEASES ACTIVE SLOT
+    // V23-COMPATIBLE FIXTURE
     // ==========================================
 
     @Test
     void expiredOfferAllowsAnotherVersionToBeIssued() {
 
-        LoanOffer first = createDraft(applicationId);
+        UUID firstOfferId =
+                createOverdueIssuedOffer(applicationId);
 
         LoanOffer second = createDraft(applicationId);
 
-        updateStatus(first.getId(), "ISSUED");
+        assertEquals(2, second.getVersion());
 
-        updateStatus(first.getId(), "EXPIRED");
+        ValiditySnapshot originalValidity =
+                readValidity(firstOfferId);
+
+        assertNotNull(originalValidity.expiresAt());
+
+        assertFalse(
+                databaseTime().isBefore(
+                        originalValidity.expiresAt()
+                )
+        );
+
+        assertEquals(
+                1L,
+                activeOfferCount(applicationId)
+        );
+
+        // Verify the database rejects replacement
+        // issuance while the overdue offer is
+        // still in the ISSUED state.
+
+        assertUniqueViolation(
+                second.getId(),
+                "ISSUED"
+        );
+
+        assertNoValidityTimestamps(second.getId());
+
+        // The deadline has already passed.
+        // Execute a legitimate SQL expiration.
+
+        updateStatus(firstOfferId, "EXPIRED");
 
         assertEquals(
                 0L,
@@ -308,7 +402,7 @@ class LoanOfferActiveUniquenessTests {
 
         assertEquals(
                 "EXPIRED",
-                getStatus(first.getId())
+                getStatus(firstOfferId)
         );
 
         assertEquals(
@@ -320,6 +414,17 @@ class LoanOfferActiveUniquenessTests {
                 1L,
                 activeOfferCount(applicationId)
         );
+
+        assertEquals(
+                originalValidity,
+                readValidity(firstOfferId)
+        );
+
+        assertValidIssuanceTimestamps(second.getId());
+
+        assertSchedulePreserved(firstOfferId);
+
+        assertSchedulePreserved(second.getId());
     }
 
     // ==========================================
@@ -334,6 +439,9 @@ class LoanOfferActiveUniquenessTests {
         LoanOffer second = createDraft(applicationId);
 
         updateStatus(first.getId(), "ISSUED");
+
+        ValiditySnapshot originalValidity =
+                readValidity(first.getId());
 
         updateStatus(first.getId(), "WITHDRAWN");
 
@@ -358,6 +466,13 @@ class LoanOfferActiveUniquenessTests {
                 1L,
                 activeOfferCount(applicationId)
         );
+
+        assertEquals(
+                originalValidity,
+                readValidity(first.getId())
+        );
+
+        assertValidIssuanceTimestamps(second.getId());
     }
 
     // ==========================================
@@ -399,6 +514,10 @@ class LoanOfferActiveUniquenessTests {
                 1L,
                 activeOfferCount(secondApplicationId)
         );
+
+        assertValidIssuanceTimestamps(first.getId());
+
+        assertValidIssuanceTimestamps(second.getId());
     }
 
     // ==========================================
@@ -414,6 +533,9 @@ class LoanOfferActiveUniquenessTests {
 
         updateStatus(first.getId(), "ISSUED");
 
+        ValiditySnapshot originalValidity =
+                readValidity(first.getId());
+
         assertUniqueViolation(
                 second.getId(),
                 "ISSUED"
@@ -423,6 +545,8 @@ class LoanOfferActiveUniquenessTests {
                 "DRAFT",
                 getStatus(second.getId())
         );
+
+        assertNoValidityTimestamps(second.getId());
 
         updateStatus(first.getId(), "WITHDRAWN");
 
@@ -446,6 +570,13 @@ class LoanOfferActiveUniquenessTests {
         assertSchedulePreserved(first.getId());
 
         assertSchedulePreserved(second.getId());
+
+        assertEquals(
+                originalValidity,
+                readValidity(first.getId())
+        );
+
+        assertValidIssuanceTimestamps(second.getId());
 
         System.out.println();
 
@@ -478,7 +609,141 @@ class LoanOfferActiveUniquenessTests {
         );
 
         System.out.println(
+                "Validity timestamps: VERIFIED"
+        );
+
+        System.out.println(
                 "===================================="
+        );
+    }
+
+    // ==========================================
+    // OVERDUE OFFER FIXTURE
+    // ==========================================
+
+    private UUID createOverdueIssuedOffer(
+            UUID targetApplicationId) {
+
+        UUID offerId = UUID.randomUUID();
+
+        LoanCalculationResult calculation =
+                calculationService.calculate(
+                        PRINCIPAL,
+                        ANNUAL_RATE,
+                        TENURE
+                );
+
+        OffsetDateTime now = databaseTime();
+
+        OffsetDateTime createdAt =
+                now.minusDays(10);
+
+        OffsetDateTime issuedAt =
+                now.minusDays(9);
+
+        OffsetDateTime expiresAt =
+                issuedAt.plusDays(7);
+
+        // Establish historical creation time before
+        // constructing the immutable schedule.
+
+        assertEquals(
+                1,
+                jdbcTemplate.update(
+                        """
+                        INSERT INTO loan_offers (
+                            id,
+                            application_id,
+                            version,
+                            principal_amount,
+                            annual_interest_rate,
+                            tenure_months,
+                            total_interest,
+                            total_repayment,
+                            status,
+                            created_at
+                        )
+                        VALUES (
+                            ?, ?, ?, ?, ?, ?, ?, ?,
+                            'DRAFT',
+                            ?
+                        )
+                        """,
+                        offerId,
+                        targetApplicationId,
+                        1,
+                        calculation.principalAmount(),
+                        calculation.annualInterestRate(),
+                        calculation.tenureMonths(),
+                        calculation.totalInterest(),
+                        calculation.totalRepayment(),
+                        createdAt
+                )
+        );
+
+        assertEquals(
+                TENURE,
+                backfillService.backfillOffer(offerId)
+        );
+
+        assertNoValidityTimestamps(offerId);
+
+        // Assign timestamps during the original
+        // issuance transition, not afterwards.
+
+        assertEquals(
+                1,
+                jdbcTemplate.update(
+                        """
+                        UPDATE loan_offers
+                        SET status = 'ISSUED',
+                            issued_at = ?,
+                            expires_at = ?
+                        WHERE id = ?
+                          AND status = 'DRAFT'
+                        """,
+                        issuedAt,
+                        expiresAt,
+                        offerId
+                )
+        );
+
+        assertEquals(
+                "ISSUED",
+                getStatus(offerId)
+        );
+
+        assertValidIssuanceTimestamps(offerId);
+
+        ValiditySnapshot validity =
+                readValidity(offerId);
+
+        assertFalse(
+                databaseTime().isBefore(
+                        validity.expiresAt()
+                ),
+                "Expiration fixture must be overdue"
+        );
+
+        assertSchedulePreserved(offerId);
+
+        assertEquals(
+                1L,
+                activeOfferCount(targetApplicationId)
+        );
+
+        return offerId;
+    }
+
+    private OffsetDateTime databaseTime() {
+
+        return jdbcTemplate.queryForObject(
+                "SELECT clock_timestamp()",
+                (rs, rowNum) ->
+                        rs.getObject(
+                                1,
+                                OffsetDateTime.class
+                        )
         );
     }
 
@@ -486,26 +751,49 @@ class LoanOfferActiveUniquenessTests {
     // DIRECT DATABASE OPERATIONS
     // ==========================================
 
+    private String transitionSql(String status) {
+
+        return "ISSUED".equals(status)
+                ? ISSUE_SQL
+                : STATUS_UPDATE_SQL;
+    }
+
     private void updateStatus(
             UUID offerId,
             String status) {
 
         int updated = jdbcTemplate.update(
-                """
-                UPDATE loan_offers
-                SET status = ?
-                WHERE id = ?
-                """,
+                transitionSql(status),
                 status,
                 offerId
         );
 
         assertEquals(1, updated);
+
+        assertEquals(
+                status,
+                getStatus(offerId)
+        );
+
+        if ("ISSUED".equals(status)) {
+
+            assertValidIssuanceTimestamps(offerId);
+        }
     }
+
+    // ==========================================
+    // DATABASE UNIQUENESS VERIFICATION
+    // ==========================================
 
     private void assertUniqueViolation(
             UUID offerId,
             String targetStatus) {
+
+        ValiditySnapshot originalValidity =
+                readValidity(offerId);
+
+        String originalStatus =
+                getStatus(offerId);
 
         jdbcTemplate.execute(
                 (ConnectionCallback<Void>) connection -> {
@@ -523,11 +811,9 @@ class LoanOfferActiveUniquenessTests {
                                             try (
                                                 PreparedStatement statement =
                                                         connection.prepareStatement(
-                                                                """
-                                                                UPDATE loan_offers
-                                                                SET status = ?
-                                                                WHERE id = ?
-                                                                """
+                                                                transitionSql(
+                                                                        targetStatus
+                                                                )
                                                         )
                                             ) {
 
@@ -548,12 +834,14 @@ class LoanOfferActiveUniquenessTests {
 
                         assertEquals(
                                 "23505",
-                                exception.getSQLState()
+                                exception.getSQLState(),
+                                exception.getMessage()
                         );
 
                         assertTrue(
                                 exception.getMessage()
-                                        .contains(INDEX_NAME)
+                                        .contains(INDEX_NAME),
+                                exception.getMessage()
                         );
 
                         System.out.println(
@@ -575,7 +863,108 @@ class LoanOfferActiveUniquenessTests {
                     return null;
                 }
         );
+
+        assertEquals(
+                originalStatus,
+                getStatus(offerId)
+        );
+
+        assertEquals(
+                originalValidity,
+                readValidity(offerId)
+        );
     }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VERIFICATION
+    // ==========================================
+
+    private record ValiditySnapshot(
+            OffsetDateTime createdAt,
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+    }
+
+    private ValiditySnapshot readValidity(
+            UUID offerId) {
+
+        return jdbcTemplate.queryForObject(
+                """
+                SELECT created_at,
+                       issued_at,
+                       expires_at
+                FROM loan_offers
+                WHERE id = ?
+                """,
+                (rs, rowNum) -> new ValiditySnapshot(
+                        rs.getObject(
+                                "created_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "issued_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "expires_at",
+                                OffsetDateTime.class
+                        )
+                ),
+                offerId
+        );
+    }
+
+    private void assertNoValidityTimestamps(
+            UUID offerId) {
+
+        ValiditySnapshot snapshot =
+                readValidity(offerId);
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNull(snapshot.issuedAt());
+
+        assertNull(snapshot.expiresAt());
+    }
+
+    private void assertValidIssuanceTimestamps(
+            UUID offerId) {
+
+        ValiditySnapshot snapshot =
+                readValidity(offerId);
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNotNull(snapshot.issuedAt());
+
+        assertNotNull(snapshot.expiresAt());
+
+        assertFalse(
+                snapshot.issuedAt()
+                        .isBefore(snapshot.createdAt())
+        );
+
+        assertTrue(
+                snapshot.expiresAt()
+                        .isAfter(snapshot.issuedAt())
+        );
+
+        assertEquals(
+                Duration.ofDays(7),
+                Duration.between(
+                        snapshot.issuedAt(),
+                        snapshot.expiresAt()
+                )
+        );
+    }
+
+    // ==========================================
+    // STATUS AND ACTIVE OFFER VERIFICATION
+    // ==========================================
 
     private String getStatus(UUID offerId) {
 
@@ -608,6 +997,10 @@ class LoanOfferActiveUniquenessTests {
 
         return count;
     }
+
+    // ==========================================
+    // REPAYMENT SCHEDULE VERIFICATION
+    // ==========================================
 
     private void assertSchedulePreserved(
             UUID offerId) {

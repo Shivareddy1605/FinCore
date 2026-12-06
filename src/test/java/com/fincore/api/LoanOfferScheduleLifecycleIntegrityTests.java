@@ -24,6 +24,8 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.time.OffsetDateTime;
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -132,10 +134,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertEquals(0L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 1: Direct insertion of an issued offer
-    // must be rejected.
+    // ==========================================
+    // TEST 1: DIRECT ISSUED OFFER CREATION
+    // ==========================================
 
     @Test
     void shouldRejectDirectIssuedOfferCreation() {
@@ -143,8 +148,9 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertDirectCreationRejected("ISSUED");
     }
 
-    // TEST 2: Direct insertion of an accepted offer
-    // must be rejected.
+    // ==========================================
+    // TEST 2: DIRECT ACCEPTED OFFER CREATION
+    // ==========================================
 
     @Test
     void shouldRejectDirectAcceptedOfferCreation() {
@@ -152,16 +158,24 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertDirectCreationRejected("ACCEPTED");
     }
 
-    // TEST 3: A draft without a repayment schedule
-    // cannot be issued.
+    // ==========================================
+    // TEST 3: ISSUANCE WITHOUT SCHEDULE
+    // ==========================================
 
     @Test
     void shouldRejectIssuanceWithoutSchedule() {
 
+        // Valid timestamps are supplied deliberately.
+        // The operation must fail because the repayment
+        // schedule is missing.
+
         assertRejected(
                 """
                 UPDATE loan_offers
-                SET status = 'ISSUED'
+                SET status = 'ISSUED',
+                    issued_at = statement_timestamp(),
+                    expires_at = statement_timestamp()
+                        + INTERVAL '168 hours'
                 WHERE id = ?
                 """,
                 "Loan offer requires a complete repayment schedule",
@@ -171,10 +185,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertEquals(0L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 4: A partially populated schedule
-    // cannot satisfy issuance requirements.
+    // ==========================================
+    // TEST 4: ISSUANCE WITH PARTIAL SCHEDULE
+    // ==========================================
 
     @Test
     void shouldRejectIssuanceWithPartialSchedule() {
@@ -186,7 +203,10 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertRejected(
                 """
                 UPDATE loan_offers
-                SET status = 'ISSUED'
+                SET status = 'ISSUED',
+                    issued_at = statement_timestamp(),
+                    expires_at = statement_timestamp()
+                        + INTERVAL '168 hours'
                 WHERE id = ?
                 """,
                 "Loan offer requires a complete repayment schedule",
@@ -196,10 +216,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertEquals(1L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 5: A complete financially reconciled
-    // repayment schedule permits issuance.
+    // ==========================================
+    // TEST 5: ISSUANCE WITH COMPLETE SCHEDULE
+    // ==========================================
 
     @Test
     void shouldAllowIssuanceWithCompleteSchedule() {
@@ -211,10 +234,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("ISSUED", getStatus());
 
         assertCompleteFinancialIntegrity();
+
+        assertValidIssuanceTimestamps();
     }
 
-    // TEST 6: Acceptance remains permitted when
-    // the issued offer has a valid schedule.
+    // ==========================================
+    // TEST 6: ACCEPTANCE WITH COMPLETE SCHEDULE
+    // ==========================================
 
     @Test
     void shouldAllowAcceptanceOfValidIssuedOffer() {
@@ -223,15 +249,24 @@ class LoanOfferScheduleLifecycleIntegrityTests {
 
         transitionTo("ISSUED");
 
+        ValiditySnapshot originalValidity =
+                readValidity();
+
         transitionTo("ACCEPTED");
 
         assertEquals("ACCEPTED", getStatus());
 
         assertCompleteFinancialIntegrity();
+
+        assertEquals(
+                originalValidity,
+                readValidity()
+        );
     }
 
-    // TEST 7: Draft financial terms can still change
-    // before any schedule records have been created.
+    // ==========================================
+    // TEST 7: DRAFT CHANGES BEFORE SCHEDULE
+    // ==========================================
 
     @Test
     void shouldAllowDraftChangesBeforeScheduleCreation() {
@@ -255,10 +290,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertEquals(0L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 8: Financial terms become protected as
-    // soon as the first schedule installment exists.
+    // ==========================================
+    // TEST 8: DRAFT WITH PARTIAL SCHEDULE
+    // ==========================================
 
     @Test
     void shouldRejectDraftChangesWithPartialSchedule() {
@@ -283,10 +321,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertEquals(1L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 9: Completed draft schedules must remain
-    // consistent with their contractual financial terms.
+    // ==========================================
+    // TEST 9: DRAFT WITH COMPLETE SCHEDULE
+    // ==========================================
 
     @Test
     void shouldRejectDraftChangesWithCompleteSchedule() {
@@ -331,10 +372,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("DRAFT", getStatus());
 
         assertCompleteFinancialIntegrity();
+
+        assertNoValidityTimestamps();
     }
 
-    // TEST 10: An incomplete draft can still
-    // be withdrawn without being issued.
+    // ==========================================
+    // TEST 10: WITHDRAWAL OF INCOMPLETE DRAFT
+    // ==========================================
 
     @Test
     void shouldAllowWithdrawalOfIncompleteDraft() {
@@ -346,7 +390,13 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertEquals("WITHDRAWN", getStatus());
 
         assertEquals(1L, installmentCount());
+
+        assertNoValidityTimestamps();
     }
+
+    // ==========================================
+    // DIRECT CREATION PROTECTION
+    // ==========================================
 
     private void assertDirectCreationRejected(
             String status) {
@@ -364,9 +414,16 @@ class LoanOfferScheduleLifecycleIntegrityTests {
                     tenure_months,
                     total_interest,
                     total_repayment,
-                    status
+                    status,
+                    issued_at,
+                    expires_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    statement_timestamp(),
+                    statement_timestamp()
+                        + INTERVAL '168 hours'
+                )
                 """,
                 "New loan offers must begin in DRAFT status",
                 newOfferId,
@@ -390,8 +447,14 @@ class LoanOfferScheduleLifecycleIntegrityTests {
                 newOfferId
         );
 
+        assertNotNull(count);
+
         assertEquals(0L, count.longValue());
     }
+
+    // ==========================================
+    // REPAYMENT SCHEDULE FIXTURES
+    // ==========================================
 
     private void insertFirstInstallment() {
 
@@ -432,22 +495,139 @@ class LoanOfferScheduleLifecycleIntegrityTests {
         assertCompleteFinancialIntegrity();
     }
 
+    // ==========================================
+    // TIMESTAMP-AWARE LIFECYCLE TRANSITIONS
+    // ==========================================
+
     private void transitionTo(String status) {
 
-        int updated = jdbcTemplate.update(
-                """
-                UPDATE loan_offers
-                SET status = ?
-                WHERE id = ?
-                """,
-                status,
-                offerId
-        );
+        int updated;
+
+        if ("ISSUED".equals(status)) {
+
+            updated = jdbcTemplate.update(
+                    """
+                    UPDATE loan_offers
+                    SET status = 'ISSUED',
+                        issued_at = statement_timestamp(),
+                        expires_at = statement_timestamp()
+                            + INTERVAL '168 hours'
+                    WHERE id = ?
+                    """,
+                    offerId
+            );
+
+        } else {
+
+            updated = jdbcTemplate.update(
+                    """
+                    UPDATE loan_offers
+                    SET status = ?
+                    WHERE id = ?
+                    """,
+                    status,
+                    offerId
+            );
+        }
 
         assertEquals(1, updated);
 
         assertEquals(status, getStatus());
+
+        if ("ISSUED".equals(status)) {
+
+            assertValidIssuanceTimestamps();
+        }
     }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VERIFICATION
+    // ==========================================
+
+    private record ValiditySnapshot(
+            OffsetDateTime createdAt,
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+    }
+
+    private ValiditySnapshot readValidity() {
+
+        return jdbcTemplate.queryForObject(
+                """
+                SELECT
+                    created_at,
+                    issued_at,
+                    expires_at
+                FROM loan_offers
+                WHERE id = ?
+                """,
+                (rs, rowNum) -> new ValiditySnapshot(
+                        rs.getObject(
+                                "created_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "issued_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "expires_at",
+                                OffsetDateTime.class
+                        )
+                ),
+                offerId
+        );
+    }
+
+    private void assertNoValidityTimestamps() {
+
+        ValiditySnapshot snapshot =
+                readValidity();
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNull(snapshot.issuedAt());
+
+        assertNull(snapshot.expiresAt());
+    }
+
+    private void assertValidIssuanceTimestamps() {
+
+        ValiditySnapshot snapshot =
+                readValidity();
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNotNull(snapshot.issuedAt());
+
+        assertNotNull(snapshot.expiresAt());
+
+        assertFalse(
+                snapshot.issuedAt()
+                        .isBefore(snapshot.createdAt())
+        );
+
+        assertTrue(
+                snapshot.expiresAt()
+                        .isAfter(snapshot.issuedAt())
+        );
+
+        assertEquals(
+                Duration.ofDays(7),
+                Duration.between(
+                        snapshot.issuedAt(),
+                        snapshot.expiresAt()
+                )
+        );
+    }
+
+    // ==========================================
+    // DATABASE STATUS VERIFICATION
+    // ==========================================
 
     private String getStatus() {
 
@@ -491,6 +671,10 @@ class LoanOfferScheduleLifecycleIntegrityTests {
 
         return count;
     }
+
+    // ==========================================
+    // FINANCIAL INTEGRITY VERIFICATION
+    // ==========================================
 
     private void assertCompleteFinancialIntegrity() {
 
@@ -591,6 +775,10 @@ class LoanOfferScheduleLifecycleIntegrityTests {
                 finalBalance
         );
     }
+
+    // ==========================================
+    // DATABASE CONSTRAINT VERIFICATION
+    // ==========================================
 
     private void assertRejected(
             String sql,

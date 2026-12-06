@@ -43,8 +43,9 @@ public class SecurityConfig {
                                                                 // Existing operations endpoints.
                                                                 "/api/operations/loan-applications/**",
 
-                                                                // New loan offer endpoints.
+                                                                // Loan offer lifecycle endpoints.
                                                                 "/api/operations/loan-offers/*/issue",
+                                                                "/api/operations/loan-offers/*/withdraw",
                                                                 "/api/loan-offers/*/accept"))
 
                                 // =====================================

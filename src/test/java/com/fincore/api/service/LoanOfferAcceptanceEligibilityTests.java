@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -65,8 +67,6 @@ class LoanOfferAcceptanceEligibilityTests {
     @BeforeEach
     void setUp() {
 
-        // Protect the main database.
-
         assertEquals(
                 "fincore_test",
                 jdbcTemplate.queryForObject(
@@ -78,10 +78,14 @@ class LoanOfferAcceptanceEligibilityTests {
         borrowerId = createBorrower();
     }
 
+    // ==========================================
+    // ACCEPTANCE ELIGIBILITY VERIFICATION
+    // ==========================================
+
     @Test
     void borrowerCannotAcceptOfferForRejectedApplication() {
 
-        // 1. Create an unapproved application.
+        // 1. Create a rejected application.
 
         UUID applicationId = UUID.randomUUID();
 
@@ -123,6 +127,15 @@ class LoanOfferAcceptanceEligibilityTests {
 
         offerRepository.saveAndFlush(offer);
 
+        ValiditySnapshot draftValidity =
+                readValidity(offerId);
+
+        assertNotNull(draftValidity);
+
+        assertNull(draftValidity.issuedAt());
+
+        assertNull(draftValidity.expiresAt());
+
         // 3. Populate a financially valid schedule.
 
         assertEquals(
@@ -132,13 +145,17 @@ class LoanOfferAcceptanceEligibilityTests {
 
         // 4. Create a synthetic issued offer directly.
         //
-        // This isolates acceptance eligibility from
-        // the existing issuance service protections.
+        // Supply valid timestamps so acceptance must
+        // fail because of application eligibility,
+        // not because of missing or expired validity.
 
         int updatedRows = jdbcTemplate.update(
                 """
                 UPDATE loan_offers
-                SET status = 'ISSUED'
+                SET status = 'ISSUED',
+                    issued_at = statement_timestamp(),
+                    expires_at = statement_timestamp()
+                        + INTERVAL '168 hours'
                 WHERE id = ?
                 """,
                 offerId
@@ -161,6 +178,31 @@ class LoanOfferAcceptanceEligibilityTests {
         assertEquals(
                 0L,
                 acceptanceAuditCount(offerId)
+        );
+
+        ValiditySnapshot originalValidity =
+                readValidity(offerId);
+
+        assertValidIssuanceTimestamps(originalValidity);
+
+        // Verify that the offer is not expired.
+
+        OffsetDateTime currentTime =
+                jdbcTemplate.queryForObject(
+                        "SELECT clock_timestamp()",
+                        (rs, rowNum) -> rs.getObject(
+                                1,
+                                OffsetDateTime.class
+                        )
+                );
+
+        assertNotNull(currentTime);
+
+        assertTrue(
+                currentTime.isBefore(
+                        originalValidity.expiresAt()
+                ),
+                "Synthetic offer must not be expired"
         );
 
         // 5. Attempt acceptance as the rightful owner.
@@ -204,6 +246,12 @@ class LoanOfferAcceptanceEligibilityTests {
 
         assertFinancialIntegrity(offerId);
 
+        assertEquals(
+                originalValidity,
+                readValidity(offerId),
+                "Rejected acceptance must preserve validity timestamps"
+        );
+
         // 7. Report the verified outcome.
 
         System.out.println();
@@ -225,6 +273,14 @@ class LoanOfferAcceptanceEligibilityTests {
         );
 
         System.out.println(
+                "Validity timestamps: PRESENT"
+        );
+
+        System.out.println(
+                "Expiration deadline: NOT EXPIRED"
+        );
+
+        System.out.println(
                 "Acceptance rejected: HTTP 409"
         );
 
@@ -240,6 +296,10 @@ class LoanOfferAcceptanceEligibilityTests {
 
         System.out.println(
                 "Repayment installments preserved: 12"
+        );
+
+        System.out.println(
+                "Validity timestamps: UNCHANGED"
         );
 
         System.out.println(
@@ -278,6 +338,73 @@ class LoanOfferAcceptanceEligibilityTests {
         userRepository.saveAndFlush(borrower);
 
         return id;
+    }
+
+    // ==========================================
+    // VALIDITY TIMESTAMP VERIFICATION
+    // ==========================================
+
+    private record ValiditySnapshot(
+            OffsetDateTime createdAt,
+            OffsetDateTime issuedAt,
+            OffsetDateTime expiresAt) {
+    }
+
+    private ValiditySnapshot readValidity(
+            UUID offerId) {
+
+        return jdbcTemplate.queryForObject(
+                """
+                SELECT created_at, issued_at, expires_at
+                FROM loan_offers
+                WHERE id = ?
+                """,
+                (rs, rowNum) -> new ValiditySnapshot(
+                        rs.getObject(
+                                "created_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "issued_at",
+                                OffsetDateTime.class
+                        ),
+                        rs.getObject(
+                                "expires_at",
+                                OffsetDateTime.class
+                        )
+                ),
+                offerId
+        );
+    }
+
+    private void assertValidIssuanceTimestamps(
+            ValiditySnapshot snapshot) {
+
+        assertNotNull(snapshot);
+
+        assertNotNull(snapshot.createdAt());
+
+        assertNotNull(snapshot.issuedAt());
+
+        assertNotNull(snapshot.expiresAt());
+
+        assertFalse(
+                snapshot.issuedAt()
+                        .isBefore(snapshot.createdAt())
+        );
+
+        assertTrue(
+                snapshot.expiresAt()
+                        .isAfter(snapshot.issuedAt())
+        );
+
+        assertEquals(
+                Duration.ofDays(7),
+                Duration.between(
+                        snapshot.issuedAt(),
+                        snapshot.expiresAt()
+                )
+        );
     }
 
     // ==========================================
@@ -328,6 +455,10 @@ class LoanOfferAcceptanceEligibilityTests {
 
         return count;
     }
+
+    // ==========================================
+    // FINANCIAL INTEGRITY VERIFICATION
+    // ==========================================
 
     private void assertFinancialIntegrity(UUID offerId) {
 

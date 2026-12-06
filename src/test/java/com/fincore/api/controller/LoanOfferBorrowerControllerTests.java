@@ -1,15 +1,17 @@
 
 package com.fincore.api.controller;
 
+import com.fincore.api.dto.LoanCalculationResult;
 import com.fincore.api.entity.LoanApplication;
 import com.fincore.api.entity.LoanOffer;
 import com.fincore.api.entity.UserAccount;
 
 import com.fincore.api.repository.LoanApplicationRepository;
-import com.fincore.api.repository.LoanOfferRepository;
 import com.fincore.api.repository.UserAccountRepository;
 
 import com.fincore.api.service.LoanOfferService;
+import com.fincore.api.service.LoanCalculationService;
+import com.fincore.api.service.LoanOfferScheduleBackfillService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -51,10 +54,13 @@ class LoanOfferBorrowerControllerTests {
     private LoanApplicationRepository applicationRepository;
 
     @Autowired
-    private LoanOfferRepository offerRepository;
+    private UserAccountRepository userRepository;
 
     @Autowired
-    private UserAccountRepository userRepository;
+    private LoanCalculationService calculationService;
+
+    @Autowired
+    private LoanOfferScheduleBackfillService backfillService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -528,6 +534,7 @@ class LoanOfferBorrowerControllerTests {
 
     // ==========================================
     // TERMINAL OFFER RESTRICTIONS
+    // V23-COMPATIBLE FIXTURE
     // ==========================================
 
     @ParameterizedTest
@@ -538,40 +545,132 @@ class LoanOfferBorrowerControllerTests {
     void terminalOffersCannotBeAccepted(String state)
             throws Exception {
 
-        LoanOffer issued = createIssuedOffer();
+        UUID offerId;
+
+        LoanOffer terminalOffer;
 
         if ("EXPIRED".equals(state)) {
 
-            issued.expire();
+            offerId = createOverdueIssuedOffer();
+
+            terminalOffer =
+                    offerService.expireOffer(
+                            operationsId,
+                            offerId
+                    );
 
         } else {
 
-            issued.withdraw();
+            offerId = createIssuedOffer().getId();
+
+            terminalOffer =
+                    offerService.withdrawOffer(
+                            operationsId,
+                            offerId
+                    );
         }
 
-        offerRepository.saveAndFlush(issued);
+        assertEquals(
+                offerId,
+                terminalOffer.getId()
+        );
+
+        assertEquals(
+                state,
+                terminalOffer.getStatus()
+        );
+
+        assertEquals(
+                state,
+                getOfferStatus(offerId)
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(offerId, state)
+        );
+
+        UUID terminalActor =
+                jdbcTemplate.queryForObject(
+                        """
+                        SELECT performed_by
+                        FROM loan_offer_audit
+                        WHERE offer_id = ?
+                          AND action = ?
+                        """,
+                        UUID.class,
+                        offerId,
+                        state
+                );
+
+        assertEquals(
+                operationsId,
+                terminalActor
+        );
+
+        // Terminal offers are hidden from borrowers.
 
         mockMvc.perform(
-                get(DETAIL_ENDPOINT, issued.getId())
+                get(LIST_ENDPOINT, applicationId)
+                        .with(authenticate(borrowerId))
+        )
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.length()").value(0)
+                );
+
+        mockMvc.perform(
+                get(DETAIL_ENDPOINT, offerId)
                         .with(authenticate(borrowerId))
         )
                 .andExpect(status().isNotFound());
 
         mockMvc.perform(
-                get(SCHEDULE_ENDPOINT, issued.getId())
+                get(SCHEDULE_ENDPOINT, offerId)
                         .with(authenticate(borrowerId))
         )
                 .andExpect(status().isNotFound());
 
         mockMvc.perform(
-                post(ACCEPT_ENDPOINT, issued.getId())
+                post(ACCEPT_ENDPOINT, offerId)
                         .with(authenticate(borrowerId))
         )
                 .andExpect(status().isConflict());
 
         assertNotAccepted(
-                issued.getId(),
+                offerId,
                 state
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(offerId, state)
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(
+                        offerId,
+                        "DRAFT_CREATED"
+                )
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(
+                        offerId,
+                        "ISSUED"
+                )
+        );
+
+        assertEquals(
+                0L,
+                countAuditEvents(
+                        offerId,
+                        "EXPIRED".equals(state)
+                                ? "WITHDRAWN"
+                                : "EXPIRED"
+                )
         );
     }
 
@@ -778,6 +877,206 @@ class LoanOfferBorrowerControllerTests {
         System.out.println("Financial integrity: VERIFIED");
         System.out.println(
                 "======================================"
+        );
+    }
+
+    // ==========================================
+    // OVERDUE OFFER FIXTURE
+    // ==========================================
+
+    private UUID createOverdueIssuedOffer() {
+
+        UUID offerId = UUID.randomUUID();
+
+        LoanCalculationResult calculation =
+                calculationService.calculate(
+                        PRINCIPAL,
+                        ANNUAL_RATE,
+                        TENURE
+                );
+
+        OffsetDateTime now = databaseTime();
+
+        OffsetDateTime createdAt =
+                now.minusDays(10);
+
+        OffsetDateTime issuedAt =
+                now.minusDays(9);
+
+        OffsetDateTime expiresAt =
+                issuedAt.plusDays(7);
+
+        // Establish historical creation time
+        // before generating the immutable schedule.
+
+        assertEquals(
+                1,
+                jdbcTemplate.update(
+                        """
+                        INSERT INTO loan_offers (
+                            id,
+                            application_id,
+                            version,
+                            principal_amount,
+                            annual_interest_rate,
+                            tenure_months,
+                            total_interest,
+                            total_repayment,
+                            status,
+                            created_at
+                        )
+                        VALUES (
+                            ?, ?, ?, ?, ?, ?, ?, ?,
+                            'DRAFT',
+                            ?
+                        )
+                        """,
+                        offerId,
+                        applicationId,
+                        1,
+                        calculation.principalAmount(),
+                        calculation.annualInterestRate(),
+                        calculation.tenureMonths(),
+                        calculation.totalInterest(),
+                        calculation.totalRepayment(),
+                        createdAt
+                )
+        );
+
+        assertEquals(
+                TENURE,
+                backfillService.backfillOffer(offerId)
+        );
+
+        insertAudit(
+                offerId,
+                adminId,
+                "DRAFT_CREATED",
+                createdAt
+        );
+
+        // Assign contractual timestamps during
+        // the initial issuance transition.
+
+        assertEquals(
+                1,
+                jdbcTemplate.update(
+                        """
+                        UPDATE loan_offers
+                        SET status = 'ISSUED',
+                            issued_at = ?,
+                            expires_at = ?
+                        WHERE id = ?
+                          AND status = 'DRAFT'
+                        """,
+                        issuedAt,
+                        expiresAt,
+                        offerId
+                )
+        );
+
+        insertAudit(
+                offerId,
+                operationsId,
+                "ISSUED",
+                issuedAt
+        );
+
+        OffsetDateTime persistedDeadline =
+                jdbcTemplate.queryForObject(
+                        """
+                        SELECT expires_at
+                        FROM loan_offers
+                        WHERE id = ?
+                        """,
+                        (rs, rowNum) ->
+                                rs.getObject(
+                                        "expires_at",
+                                        OffsetDateTime.class
+                                ),
+                        offerId
+                );
+
+        assertNotNull(persistedDeadline);
+
+        assertFalse(
+                databaseTime().isBefore(
+                        persistedDeadline
+                ),
+                "Expiration fixture must be overdue"
+        );
+
+        assertEquals(
+                "ISSUED",
+                getOfferStatus(offerId)
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(
+                        offerId,
+                        "DRAFT_CREATED"
+                )
+        );
+
+        assertEquals(
+                1L,
+                countAuditEvents(
+                        offerId,
+                        "ISSUED"
+                )
+        );
+
+        assertEquals(
+                0L,
+                countAuditEvents(
+                        offerId,
+                        "EXPIRED"
+                )
+        );
+
+        assertFinancialIntegrity(offerId);
+
+        return offerId;
+    }
+
+    private void insertAudit(
+            UUID offerId,
+            UUID actorId,
+            String action,
+            OffsetDateTime performedAt) {
+
+        assertEquals(
+                1,
+                jdbcTemplate.update(
+                        """
+                        INSERT INTO loan_offer_audit (
+                            id,
+                            offer_id,
+                            performed_by,
+                            action,
+                            performed_at
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        UUID.randomUUID(),
+                        offerId,
+                        actorId,
+                        action,
+                        performedAt
+                )
+        );
+    }
+
+    private OffsetDateTime databaseTime() {
+
+        return jdbcTemplate.queryForObject(
+                "SELECT clock_timestamp()",
+                (rs, rowNum) ->
+                        rs.getObject(
+                                1,
+                                OffsetDateTime.class
+                        )
         );
     }
 

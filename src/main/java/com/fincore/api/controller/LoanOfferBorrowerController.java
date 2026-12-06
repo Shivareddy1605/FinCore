@@ -114,28 +114,7 @@ public class LoanOfferBorrowerController {
                 );
 
         return ResponseEntity.ok(
-                toResponse(acceptedOffer)
-        );
-    }
-
-    // ==========================================
-    // ENTITY TO RESPONSE DTO
-    // ==========================================
-
-    private LoanOfferResponse toResponse(
-            LoanOffer offer) {
-
-        return new LoanOfferResponse(
-                offer.getId(),
-                offer.getApplicationId(),
-                offer.getVersion(),
-                offer.getPrincipalAmount(),
-                offer.getAnnualInterestRate(),
-                offer.getTenureMonths(),
-                offer.getTotalInterest(),
-                offer.getTotalRepayment(),
-                offer.getStatus(),
-                offer.getCreatedAt()
+                LoanOfferResponse.from(acceptedOffer)
         );
     }
 }
