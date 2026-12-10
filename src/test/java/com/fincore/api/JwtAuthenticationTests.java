@@ -227,4 +227,179 @@ class JwtAuthenticationTests {
 
                 verifyNoInteractions(customerService);
         }
+
+
+// ==========================================
+// TEST 8: SIGNED SYSTEM TOKEN REJECTION
+// ==========================================
+
+@Test
+void correctlySignedSystemRoleTokenIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            UUID.randomUUID().toString(),
+            "SYSTEM"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// TEST 9: RESERVED UUID WITH ADMIN ROLE
+// ==========================================
+
+@Test
+void systemUuidWithAdminClaimIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            com.fincore.api.config.SystemActorIdentity
+                    .ID.toString(),
+            "ADMIN"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// TEST 10: RESERVED UUID WITH BORROWER ROLE
+// ==========================================
+
+@Test
+void systemUuidWithBorrowerClaimIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            com.fincore.api.config.SystemActorIdentity
+                    .ID.toString(),
+            "BORROWER"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// TEST 11: INVALID UUID SUBJECT
+// ==========================================
+
+@Test
+void signedTokenWithInvalidUuidSubjectIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            "invalid-uuid-subject",
+            "ADMIN"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// TEST 12: MISSING JWT SUBJECT
+// ==========================================
+
+@Test
+void signedTokenWithoutSubjectIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            null,
+            "ADMIN"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// TEST 13: DEDICATED SYSTEM ACTOR TOKEN
+// ==========================================
+
+@Test
+void signedDedicatedSystemActorTokenIsRejected()
+        throws Exception {
+
+    String token = createRestrictedIdentityToken(
+            com.fincore.api.config.SystemActorIdentity
+                    .ID.toString(),
+            "SYSTEM"
+    );
+
+    assertRestrictedIdentityTokenRejected(token);
+}
+
+
+// ==========================================
+// CREATE CORRECTLY SIGNED RESTRICTED TOKEN
+// ==========================================
+
+private String createRestrictedIdentityToken(
+        String subject,
+        String role) {
+
+    Instant now = Instant.now();
+
+    var builder = JwtClaimsSet.builder()
+            .issuer("fincore-api")
+            .issuedAt(now)
+            .expiresAt(
+                    now.plus(
+                            30,
+                            ChronoUnit.MINUTES
+                    )
+            )
+            .claim("role", role);
+
+    if (subject != null) {
+
+        builder.subject(subject);
+    }
+
+    JwtClaimsSet claims = builder.build();
+
+    JwsHeader header =
+            JwsHeader.with(MacAlgorithm.HS256)
+                    .build();
+
+    return jwtEncoder.encode(
+            JwtEncoderParameters.from(
+                    header,
+                    claims
+            )
+    ).getTokenValue();
+}
+
+
+// ==========================================
+// RESTRICTED TOKEN VERIFICATION
+// ==========================================
+
+private void assertRestrictedIdentityTokenRejected(
+        String token)
+        throws Exception {
+
+    mockMvc.perform(
+            get(
+                    "/api/customers/{id}",
+                    UUID.randomUUID()
+            )
+            .header(
+                    HttpHeaders.AUTHORIZATION,
+                    "Bearer " + token
+            )
+    )
+    .andExpect(status().isUnauthorized())
+    .andExpect(unauthenticated());
+
+    // Authentication must fail before
+    // reaching the protected service.
+
+    verifyNoInteractions(customerService);
+}
+
 }

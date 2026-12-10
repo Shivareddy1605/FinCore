@@ -107,4 +107,53 @@ public class LoanOperationsService {
                         + existing.getStatus());
     }
 
+
+
+    @Transactional(readOnly = true)
+    public Page<LoanApplicationResponse> findApplicationsByStatus(
+            UUID staffId,
+            String status,
+            Pageable pageable) {
+
+        verifyActiveStaff(staffId);
+
+        if (!isOperationsStatus(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Unsupported application status");
+        }
+
+        return loanRepository.findByStatus(status, pageable)
+                .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public LoanApplicationResponse findApplicationById(
+            UUID staffId,
+            UUID applicationId) {
+
+        verifyActiveStaff(staffId);
+
+        LoanApplication application = loanRepository
+                .findById(applicationId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Loan application not found"));
+
+        if (!isOperationsStatus(application.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Loan application not found");
+        }
+
+        return toResponse(application);
+    }
+
+    private boolean isOperationsStatus(String status) {
+        return "SUBMITTED".equals(status)
+                || "UNDER_REVIEW".equals(status)
+                || "APPROVED".equals(status)
+                || "REJECTED".equals(status);
+    }
+
 }

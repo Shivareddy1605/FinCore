@@ -152,4 +152,34 @@ public class LoanOfferOperationsController {
                 LoanOfferResponse.from(withdrawnOffer)
         );
     }
+
+
+// ==========================================
+// EXPIRE LOAN OFFER
+// ==========================================
+
+@PostMapping(
+        "/loan-offers/{offerId}/expire"
+)
+public ResponseEntity<LoanOfferResponse> expireOffer(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable UUID offerId) {
+
+    UUID staffId =
+            UUID.fromString(jwt.getSubject());
+
+    // Verify account authorization, lifecycle
+    // status and contractual expiration deadline.
+
+    LoanOffer expiredOffer =
+            offerService.expireOffer(
+                    staffId,
+                    offerId
+            );
+
+    return ResponseEntity.ok(
+            LoanOfferResponse.from(expiredOffer)
+    );
+}
+
 }

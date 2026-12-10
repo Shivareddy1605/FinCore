@@ -890,4 +890,701 @@ class LoanOfferDatabaseDeadlineTests {
 
         return count;
     }
+
+
+// ==========================================
+// V23: EXPIRATION DEADLINE PROTECTION
+// ==========================================
+
+private static final String EXPIRATION_DEADLINE_ERROR =
+        "Loan offer expiration deadline has not been reached";
+
+private static final String EXPIRATION_DEADLINE_CONSTRAINT =
+        "chk_loan_offer_expiration_deadline";
+
+private static final String VALIDITY_IMMUTABILITY_ERROR =
+        "Loan offer validity timestamps cannot be modified";
+
+
+// ==========================================
+// TEST 15: V23 MIGRATION IS INSTALLED
+// ==========================================
+
+@Test
+void expirationDeadlineMigrationMustBeInstalled() {
+
+    Boolean installed =
+            jdbcTemplate.queryForObject(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM flyway_schema_history
+                        WHERE version = '23'
+                          AND success = TRUE
+                    )
+                    """,
+                    Boolean.class
+            );
+
+    assertEquals(Boolean.TRUE, installed);
+}
+
+
+// ==========================================
+// TEST 16: EXPIRATION TRIGGER IS ENABLED
+// ==========================================
+
+@Test
+void expirationDeadlineTriggerMustBeEnabled() {
+
+    Boolean enabled =
+            jdbcTemplate.queryForObject(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_trigger
+                        WHERE tgrelid =
+                            'public.loan_offers'::regclass
+                          AND tgname =
+                            'trg_zzz_enforce_loan_offer_expiration_deadline'
+                          AND tgenabled IN ('O', 'A')
+                          AND NOT tgisinternal
+                    )
+                    """,
+                    Boolean.class
+            );
+
+    assertEquals(Boolean.TRUE, enabled);
+}
+
+
+// ==========================================
+// TEST 17: PREMATURE EXPIRATION IS REJECTED
+// ==========================================
+
+@Test
+void databaseRejectsExpirationBeforeDeadline() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    assertExpirationDeadlineRejected(offerId);
+}
+
+
+// ==========================================
+// TEST 18: STATUS REMAINS ISSUED
+// ==========================================
+
+@Test
+void rejectedExpirationPreservesIssuedStatus() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(
+            "ISSUED",
+            readOffer(offerId).status()
+    );
+}
+
+
+// ==========================================
+// TEST 19: VALIDITY TIMESTAMPS PRESERVED
+// ==========================================
+
+@Test
+void rejectedExpirationPreservesValidityTimestamps() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    OfferSnapshot current = readOffer(offerId);
+
+    assertEquals(
+            original.createdAt(),
+            current.createdAt()
+    );
+
+    assertEquals(
+            original.issuedAt(),
+            current.issuedAt()
+    );
+
+    assertEquals(
+            original.expiresAt(),
+            current.expiresAt()
+    );
+}
+
+
+// ==========================================
+// TEST 20: FINANCIAL TERMS PRESERVED
+// ==========================================
+
+@Test
+void rejectedExpirationPreservesFinancialTerms() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+}
+
+
+// ==========================================
+// TEST 21: REPAYMENT SCHEDULE PRESERVED
+// ==========================================
+
+@Test
+void rejectedExpirationPreservesRepaymentSchedule() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    var original = readCompleteSchedule(offerId);
+
+    assertEquals(TENURE, original.size());
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(
+            original,
+            readCompleteSchedule(offerId)
+    );
+}
+
+
+// ==========================================
+// TEST 22: AUDIT HISTORY PRESERVED
+// ==========================================
+
+@Test
+void rejectedExpirationPreservesAuditHistory() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    var original = readCompleteAuditHistory(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(
+            original,
+            readCompleteAuditHistory(offerId)
+    );
+
+    assertEquals(
+            0L,
+            expirationAuditCount(offerId)
+    );
+}
+
+
+// ==========================================
+// TEST 23: ACTIVE SLOT REMAINS OCCUPIED
+// ==========================================
+
+@Test
+void rejectedExpirationDoesNotReleaseActiveSlot() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    assertEquals(1L, expirationActiveOfferCount());
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(1L, expirationActiveOfferCount());
+
+    assertEquals(
+            "ISSUED",
+            readOffer(offerId).status()
+    );
+}
+
+
+// ==========================================
+// TEST 24: REPEATED EXPIRATION REJECTION
+// ==========================================
+
+@Test
+void repeatedPrematureExpirationRemainsRejected() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+
+    assertEquals(
+            0L,
+            expirationAuditCount(offerId)
+    );
+
+    assertEquals(1L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// TEST 25: OVERDUE EXPIRATION IS ALLOWED
+// ==========================================
+
+@Test
+void databaseAllowsExpirationAfterDeadline() {
+
+    UUID offerId = createIssuedOffer(true);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertFalse(
+            databaseTime().isBefore(
+                    original.expiresAt()
+            )
+    );
+
+    transitionTo(offerId, "EXPIRED");
+
+    assertTransitionPreservedContract(
+            original,
+            readOffer(offerId),
+            "EXPIRED"
+    );
+}
+
+
+// ==========================================
+// TEST 26: VALID EXPIRATION RELEASES SLOT
+// ==========================================
+
+@Test
+void validExpirationReleasesActiveSlot() {
+
+    UUID offerId = createIssuedOffer(true);
+
+    assertEquals(1L, expirationActiveOfferCount());
+
+    transitionTo(offerId, "EXPIRED");
+
+    assertEquals(0L, expirationActiveOfferCount());
+
+    assertEquals(
+            "EXPIRED",
+            readOffer(offerId).status()
+    );
+}
+
+
+// ==========================================
+// TEST 27: VALID EXPIRATION PRESERVES SCHEDULE
+// ==========================================
+
+@Test
+void validExpirationPreservesRepaymentSchedule() {
+
+    UUID offerId = createIssuedOffer(true);
+
+    var original = readCompleteSchedule(offerId);
+
+    assertEquals(TENURE, original.size());
+
+    transitionTo(offerId, "EXPIRED");
+
+    assertEquals(
+            original,
+            readCompleteSchedule(offerId)
+    );
+}
+
+
+// ==========================================
+// TEST 28: PREVENT SHORTENING THE DEADLINE
+// ==========================================
+
+@Test
+void offerCannotExpireByShorteningDeadline() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    SQLException exception = executeRejectedUpdate(
+            """
+            UPDATE loan_offers
+            SET status = 'EXPIRED',
+                expires_at = issued_at
+                    + INTERVAL '1 second'
+            WHERE id = ?
+            """,
+            offerId
+    );
+
+    assertValidityMutationRejected(exception);
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+
+    assertEquals(1L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// TEST 29: PREVENT REMOVING THE DEADLINE
+// ==========================================
+
+@Test
+void offerCannotExpireByRemovingDeadline() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    SQLException exception = executeRejectedUpdate(
+            """
+            UPDATE loan_offers
+            SET status = 'EXPIRED',
+                expires_at = NULL
+            WHERE id = ?
+            """,
+            offerId
+    );
+
+    assertValidityMutationRejected(exception);
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+
+    assertEquals(1L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// TEST 30: OVERDUE EXPIRATION CANNOT ALTER
+//          CONTRACTUAL TIMESTAMPS
+// ==========================================
+
+@Test
+void overdueExpirationCannotModifyValidityTimestamps() {
+
+    UUID offerId = createIssuedOffer(true);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    SQLException exception = executeRejectedUpdate(
+            """
+            UPDATE loan_offers
+            SET status = 'EXPIRED',
+                expires_at = expires_at
+                    - INTERVAL '24 hours'
+            WHERE id = ?
+            """,
+            offerId
+    );
+
+    assertValidityMutationRejected(exception);
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+
+    assertEquals(1L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// TEST 31: ACCEPTANCE REMAINS UNAFFECTED
+// ==========================================
+
+@Test
+void validAcceptanceRemainsPossibleAfterRejectedExpiration() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    transitionTo(offerId, "ACCEPTED");
+
+    assertTransitionPreservedContract(
+            original,
+            readOffer(offerId),
+            "ACCEPTED"
+    );
+
+    assertEquals(1L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// TEST 32: WITHDRAWAL REMAINS UNAFFECTED
+// ==========================================
+
+@Test
+void validWithdrawalRemainsPossibleAfterRejectedExpiration() {
+
+    UUID offerId = createIssuedOffer(false);
+
+    OfferSnapshot original = readOffer(offerId);
+
+    assertExpirationDeadlineRejected(offerId);
+
+    transitionTo(offerId, "WITHDRAWN");
+
+    assertTransitionPreservedContract(
+            original,
+            readOffer(offerId),
+            "WITHDRAWN"
+    );
+
+    assertEquals(0L, expirationActiveOfferCount());
+}
+
+
+// ==========================================
+// EXPIRATION REJECTION VERIFICATION
+// ==========================================
+
+private void assertExpirationDeadlineRejected(
+        UUID offerId) {
+
+    OfferSnapshot original = readOffer(offerId);
+
+    var originalSchedule =
+            readCompleteSchedule(offerId);
+
+    var originalAudits =
+            readCompleteAuditHistory(offerId);
+
+    long originalActiveCount =
+            expirationActiveOfferCount();
+
+    String originalApplicationStatus =
+            expirationApplicationStatus();
+
+    assertEquals("ISSUED", original.status());
+
+    assertNotNull(original.expiresAt());
+
+    assertTrue(
+            databaseTime().isBefore(
+                    original.expiresAt()
+            ),
+            "Offer must not be overdue"
+    );
+
+    SQLException exception = executeRejectedUpdate(
+            """
+            UPDATE loan_offers
+            SET status = 'EXPIRED'
+            WHERE id = ?
+            """,
+            offerId
+    );
+
+    assertEquals(
+            "23514",
+            exception.getSQLState(),
+            exception.getMessage()
+    );
+
+    assertTrue(
+            exception.getMessage()
+                    .contains(EXPIRATION_DEADLINE_ERROR),
+            exception.getMessage()
+    );
+
+    org.postgresql.util.PSQLException pgException =
+            assertInstanceOf(
+                    org.postgresql.util.PSQLException.class,
+                    exception
+            );
+
+    assertNotNull(
+            pgException.getServerErrorMessage()
+    );
+
+    assertEquals(
+            EXPIRATION_DEADLINE_CONSTRAINT,
+            pgException.getServerErrorMessage()
+                    .getConstraint()
+    );
+
+    assertEquals(
+            original,
+            readOffer(offerId)
+    );
+
+    assertEquals(
+            originalSchedule,
+            readCompleteSchedule(offerId)
+    );
+
+    assertEquals(
+            originalAudits,
+            readCompleteAuditHistory(offerId)
+    );
+
+    assertEquals(
+            originalActiveCount,
+            expirationActiveOfferCount()
+    );
+
+    assertEquals(
+            originalApplicationStatus,
+            expirationApplicationStatus()
+    );
+
+    assertEquals(
+            0L,
+            expirationAuditCount(offerId)
+    );
+
+    assertEquals(
+            0L,
+            acceptanceAuditCount(offerId)
+    );
+}
+
+
+// ==========================================
+// VALIDITY IMMUTABILITY VERIFICATION
+// ==========================================
+
+private void assertValidityMutationRejected(
+        SQLException exception) {
+
+    assertEquals(
+            "23514",
+            exception.getSQLState(),
+            exception.getMessage()
+    );
+
+    assertTrue(
+            exception.getMessage()
+                    .contains(VALIDITY_IMMUTABILITY_ERROR),
+            exception.getMessage()
+    );
+}
+
+
+// ==========================================
+// COMPLETE SCHEDULE SNAPSHOT
+// ==========================================
+
+private java.util.List<java.util.Map<String, Object>>
+        readCompleteSchedule(UUID offerId) {
+
+    return jdbcTemplate.queryForList(
+            """
+            SELECT *
+            FROM loan_offer_repayment_schedule
+            WHERE offer_id = ?
+            ORDER BY installment_number
+            """,
+            offerId
+    );
+}
+
+
+// ==========================================
+// COMPLETE AUDIT SNAPSHOT
+// ==========================================
+
+private java.util.List<java.util.Map<String, Object>>
+        readCompleteAuditHistory(UUID offerId) {
+
+    return jdbcTemplate.queryForList(
+            """
+            SELECT *
+            FROM loan_offer_audit
+            WHERE offer_id = ?
+            ORDER BY performed_at, id
+            """,
+            offerId
+    );
+}
+
+
+// ==========================================
+// EXPIRATION AUDIT COUNT
+// ==========================================
+
+private long expirationAuditCount(UUID offerId) {
+
+    Long count = jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM loan_offer_audit
+            WHERE offer_id = ?
+              AND action = 'EXPIRED'
+            """,
+            Long.class,
+            offerId
+    );
+
+    assertNotNull(count);
+
+    return count;
+}
+
+
+// ==========================================
+// ACTIVE OFFER COUNT
+// ==========================================
+
+private long expirationActiveOfferCount() {
+
+    Long count = jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM loan_offers
+            WHERE application_id = ?
+              AND status IN ('ISSUED', 'ACCEPTED')
+            """,
+            Long.class,
+            applicationId
+    );
+
+    assertNotNull(count);
+
+    return count;
+}
+
+
+// ==========================================
+// APPLICATION STATUS VERIFICATION
+// ==========================================
+
+private String expirationApplicationStatus() {
+
+    return jdbcTemplate.queryForObject(
+            """
+            SELECT status
+            FROM loan_applications
+            WHERE id = ?
+            """,
+            String.class,
+            applicationId
+    );
+}
+
 }

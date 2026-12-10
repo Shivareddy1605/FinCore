@@ -394,4 +394,304 @@ class CustomerExceptionHandlerTests {
 
         assertSame(original, actual);
     }
+
+
+// ==========================================
+// V23 EXPIRATION EXCEPTION PROTECTION
+// ==========================================
+
+private static final String EXPIRATION_CONSTRAINT =
+        "chk_loan_offer_expiration_deadline";
+
+private static final String EXPIRATION_REQUIRED_CONSTRAINT =
+        "chk_loan_offer_expiration_deadline_required";
+
+private static final String EXPIRATION_ERROR =
+        "Loan offer expiration deadline has not been reached";
+
+private static final String EXPIRATION_REQUIRED_ERROR =
+        "Loan offer has no expiration deadline";
+
+
+// ==========================================
+// TEST 15: PREMATURE EXPIRATION RETURNS 409
+// ==========================================
+
+@Test
+void prematureExpirationReturnsConflict() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23514",
+                    EXPIRATION_CONSTRAINT
+            );
+
+    assertExpirationConflict(
+            exception,
+            EXPIRATION_ERROR
+    );
+}
+
+
+// ==========================================
+// TEST 16: MISSING DEADLINE RETURNS 409
+// ==========================================
+
+@Test
+void missingExpirationDeadlineReturnsConflict() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23514",
+                    EXPIRATION_REQUIRED_CONSTRAINT
+            );
+
+    assertExpirationConflict(
+            exception,
+            EXPIRATION_REQUIRED_ERROR
+    );
+}
+
+
+// ==========================================
+// TEST 17: NESTED EXPIRATION EXCEPTION
+// ==========================================
+
+@Test
+void nestedPrematureExpirationReturnsConflict() {
+
+    PSQLException pgException =
+            createPostgresException(
+                    "23514",
+                    EXPIRATION_CONSTRAINT
+            );
+
+    RuntimeException intermediate =
+            new RuntimeException(
+                    "Persistence operation failed",
+                    pgException
+            );
+
+    DataIntegrityViolationException exception =
+            new DataIntegrityViolationException(
+                    "Database update failed",
+                    intermediate
+            );
+
+    assertExpirationConflict(
+            exception,
+            EXPIRATION_ERROR
+    );
+}
+
+
+// ==========================================
+// TEST 18: NESTED MISSING DEADLINE EXCEPTION
+// ==========================================
+
+@Test
+void nestedMissingExpirationDeadlineReturnsConflict() {
+
+    PSQLException pgException =
+            createPostgresException(
+                    "23514",
+                    EXPIRATION_REQUIRED_CONSTRAINT
+            );
+
+    RuntimeException intermediate =
+            new RuntimeException(
+                    "Persistence operation failed",
+                    pgException
+            );
+
+    DataIntegrityViolationException exception =
+            new DataIntegrityViolationException(
+                    "Database update failed",
+                    intermediate
+            );
+
+    assertExpirationConflict(
+            exception,
+            EXPIRATION_REQUIRED_ERROR
+    );
+}
+
+
+// ==========================================
+// TEST 19: EXPIRATION WITH WRONG SQLSTATE
+// ==========================================
+
+@Test
+void expirationConstraintWithWrongSqlStateIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23505",
+                    EXPIRATION_CONSTRAINT
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 20: MISSING DEADLINE WRONG SQLSTATE
+// ==========================================
+
+@Test
+void requiredExpirationConstraintWithWrongSqlStateIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23505",
+                    EXPIRATION_REQUIRED_CONSTRAINT
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 21: SIMILAR EXPIRATION CONSTRAINT
+// ==========================================
+
+@Test
+void similarExpirationConstraintIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23514",
+                    EXPIRATION_CONSTRAINT + "_other"
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 22: SIMILAR REQUIRED CONSTRAINT
+// ==========================================
+
+@Test
+void similarRequiredExpirationConstraintIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    "23514",
+                    EXPIRATION_REQUIRED_CONSTRAINT + "_other"
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 23: EXPIRATION MESSAGE ALONE
+//          MUST NOT BE TRANSLATED
+// ==========================================
+
+@Test
+void expirationMessageWithoutMetadataIsNotTranslated() {
+
+    SQLException sqlException =
+            new SQLException(
+                    EXPIRATION_ERROR
+                            + " "
+                            + EXPIRATION_CONSTRAINT,
+                    "23514"
+            );
+
+    DataIntegrityViolationException exception =
+            new DataIntegrityViolationException(
+                    "Database update failed",
+                    sqlException
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 24: MISSING DEADLINE MESSAGE ALONE
+// ==========================================
+
+@Test
+void requiredExpirationMessageWithoutMetadataIsNotTranslated() {
+
+    SQLException sqlException =
+            new SQLException(
+                    EXPIRATION_REQUIRED_ERROR
+                            + " "
+                            + EXPIRATION_REQUIRED_CONSTRAINT,
+                    "23514"
+            );
+
+    DataIntegrityViolationException exception =
+            new DataIntegrityViolationException(
+                    "Database update failed",
+                    sqlException
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 25: NULL SQLSTATE
+// ==========================================
+
+@Test
+void expirationConstraintWithNullSqlStateIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    null,
+                    EXPIRATION_CONSTRAINT
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// TEST 26: REQUIRED DEADLINE NULL SQLSTATE
+// ==========================================
+
+@Test
+void requiredExpirationConstraintWithNullSqlStateIsNotTranslated() {
+
+    DataIntegrityViolationException exception =
+            createPostgresViolation(
+                    null,
+                    EXPIRATION_REQUIRED_CONSTRAINT
+            );
+
+    assertOriginalExceptionRethrown(exception);
+}
+
+
+// ==========================================
+// EXPIRATION CONFLICT ASSERTION HELPER
+// ==========================================
+
+private void assertExpirationConflict(
+        DataIntegrityViolationException exception,
+        String expectedMessage) {
+
+    ResponseEntity<String> response =
+            handler.handleDataIntegrityViolation(
+                    exception
+            );
+
+    assertEquals(
+            HttpStatus.CONFLICT,
+            response.getStatusCode()
+    );
+
+    assertEquals(
+            expectedMessage,
+            response.getBody()
+    );
+}
+
 }

@@ -1,5 +1,7 @@
+
 package com.fincore.api.service;
 
+import com.fincore.api.config.SystemActorIdentity;
 import com.fincore.api.entity.UserAccount;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -23,9 +25,12 @@ public class JwtService {
     public JwtService(
             JwtEncoder jwtEncoder,
             @Value("${fincore.jwt.issuer}") String issuer,
-            @Value("${fincore.jwt.expiration-minutes}") long expirationMinutes) {
+            @Value("${fincore.jwt.expiration-minutes}")
+            long expirationMinutes) {
 
-        if (expirationMinutes < 1 || expirationMinutes > 60) {
+        if (expirationMinutes < 1
+                || expirationMinutes > 60) {
+
             throw new IllegalArgumentException(
                     "JWT expiration must be between 1 and 60 minutes"
             );
@@ -38,22 +43,43 @@ public class JwtService {
 
     public String generateToken(UserAccount user) {
 
+        // ==========================================
+        // SYSTEM TOKEN ISSUANCE PROTECTION
+        // ==========================================
+
+        if (SystemActorIdentity.isSystemAccount(
+                user.getId(),
+                user.getRole())) {
+
+            throw new IllegalArgumentException(
+                    "System accounts cannot receive JWT tokens"
+            );
+        }
+
         Instant now = Instant.now();
 
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject(user.getId().toString())
                 .issuedAt(now)
-                .expiresAt(now.plus(
-                        expirationMinutes, ChronoUnit.MINUTES))
+                .expiresAt(
+                        now.plus(
+                                expirationMinutes,
+                                ChronoUnit.MINUTES
+                        )
+                )
                 .claim("role", user.getRole())
                 .build();
 
-        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256)
-                .build();
+        JwsHeader header =
+                JwsHeader.with(MacAlgorithm.HS256)
+                        .build();
 
         return jwtEncoder.encode(
-                JwtEncoderParameters.from(header, claims)
+                JwtEncoderParameters.from(
+                        header,
+                        claims
+                )
         ).getTokenValue();
     }
 }

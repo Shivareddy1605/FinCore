@@ -495,4 +495,180 @@ class AuthControllerTests {
                                 .andExpect(status().isTooManyRequests());
         }
 
+
+// ==========================================
+// SYSTEM ACTOR AUTHENTICATION PROTECTION
+// ==========================================
+
+@Autowired
+private com.fincore.api.service.LoginRateLimiter
+        systemActorLoginRateLimiter;
+
+
+// ==========================================
+// TEST 16: RESERVED EMAIL REGISTRATION
+// ==========================================
+
+@Test
+void reservedSystemEmailCannotBeRegistered()
+        throws Exception {
+
+    String email =
+            com.fincore.api.config.SystemActorIdentity.EMAIL;
+
+    String requestBody = """
+            {
+                "email": "%s",
+                "password": "FinCore@Test2026!"
+            }
+            """.formatted(email);
+
+    mockMvc.perform(
+            post("/api/auth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(requestBody)
+    )
+    .andExpect(status().isConflict());
+
+    String uppercaseBody = """
+            {
+                "email": "%s",
+                "password": "FinCore@Test2026!"
+            }
+            """.formatted(
+                    email.toUpperCase(java.util.Locale.ROOT)
+            );
+
+    mockMvc.perform(
+            post("/api/auth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(uppercaseBody)
+    )
+    .andExpect(status().isConflict());
+}
+
+
+// ==========================================
+// TEST 17: SYSTEM ROLE LOGIN REJECTION
+// ==========================================
+
+@Test
+void systemRoleCannotLoginWithCorrectPassword() {
+
+    assertSystemLoginRejected(
+            UUID.randomUUID(),
+            "SYSTEM"
+    );
+}
+
+
+// ==========================================
+// TEST 18: RESERVED UUID LOGIN REJECTION
+// ==========================================
+
+@Test
+void reservedSystemUuidCannotLoginWithAdminRole() {
+
+    assertSystemLoginRejected(
+            com.fincore.api.config.SystemActorIdentity.ID,
+            "ADMIN"
+    );
+}
+
+
+// ==========================================
+// ISOLATED SYSTEM LOGIN VERIFICATION
+// ==========================================
+
+private void assertSystemLoginRejected(
+        UUID accountId,
+        String role) {
+
+    String email =
+            "system-login-test-"
+                    + UUID.randomUUID()
+                    + "@example.com";
+
+    String password = "FinCore@Test2026!";
+
+    UserAccount account =
+            new UserAccount(accountId);
+
+    account.setEmail(email);
+
+    account.setRole(role);
+
+    account.setStatus("ACTIVE");
+
+    account.setPasswordHash(
+            passwordEncoder.encode(password)
+    );
+
+    assertTrue(
+            passwordEncoder.matches(
+                    password,
+                    account.getPasswordHash()
+            )
+    );
+
+    UserAccountRepository repository =
+            org.mockito.Mockito.mock(
+                    UserAccountRepository.class
+            );
+
+    com.fincore.api.service.JwtService jwtService =
+            org.mockito.Mockito.mock(
+                    com.fincore.api.service.JwtService.class
+            );
+
+    com.fincore.api.service.ClientOriginRateLimiter
+            originLimiter =
+                    org.mockito.Mockito.mock(
+                            com.fincore.api.service
+                                    .ClientOriginRateLimiter.class
+                    );
+
+    org.mockito.Mockito.when(
+            repository.findByEmail(email)
+    )
+    .thenReturn(
+            java.util.Optional.of(account)
+    );
+
+    com.fincore.api.service.AuthService authService =
+            new com.fincore.api.service.AuthService(
+                    repository,
+                    passwordEncoder,
+                    jwtService,
+                    systemActorLoginRateLimiter,
+                    originLimiter
+            );
+
+    var exception = assertThrows(
+            org.springframework.web.server
+                    .ResponseStatusException.class,
+            () -> authService.login(
+                    new com.fincore.api.dto.LoginRequest(
+                            email,
+                            password
+                    )
+            )
+    );
+
+    assertEquals(
+            401,
+            exception.getStatusCode().value()
+    );
+
+    assertEquals(
+            "Invalid email or password",
+            exception.getReason()
+    );
+
+    org.mockito.Mockito.verifyNoInteractions(
+            jwtService
+    );
+}
+
+
 }

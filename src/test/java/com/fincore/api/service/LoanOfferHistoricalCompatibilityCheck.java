@@ -665,4 +665,210 @@ class LoanOfferHistoricalCompatibilityCheck {
 
         return id;
     }
+
+
+// ==========================================
+// TEST 6: V23 HISTORICAL DEADLINE PROTECTION
+// ==========================================
+
+@Test
+void databaseRejectsHistoricalExpirationWithoutDeadline() {
+
+    OfferSnapshot original = readSnapshot();
+
+    assertEquals("ISSUED", original.status());
+
+    assertNull(
+            original.contract().get("expires_at")
+    );
+
+    assertHistoricalExpirationRejected();
+
+    assertEquals(
+            original,
+            readSnapshot()
+    );
+
+    assertEquals(
+            0L,
+            auditCount("EXPIRED")
+    );
+
+    assertEquals(
+            1L,
+            activeOfferCount()
+    );
+}
+
+
+// ==========================================
+// TEST 7: REPEATED HISTORICAL EXPIRATION
+//         MUST REMAIN REJECTED
+// ==========================================
+
+@Test
+void repeatedHistoricalExpirationRemainsRejected() {
+
+    OfferSnapshot original = readSnapshot();
+
+    assertHistoricalExpirationRejected();
+
+    assertHistoricalExpirationRejected();
+
+    assertEquals(
+            original,
+            readSnapshot()
+    );
+
+    assertNull(
+            readContract().get("expires_at")
+    );
+
+    assertEquals(
+            "ISSUED",
+            readStatus()
+    );
+
+    assertEquals(
+            0L,
+            auditCount("EXPIRED")
+    );
+
+    assertEquals(
+            1L,
+            activeOfferCount()
+    );
+}
+
+
+// ==========================================
+// TEST 8: HISTORICAL EXPIRATION CANNOT
+//         INVENT A DEADLINE
+// ==========================================
+
+@Test
+void historicalOfferCannotExpireByInventingDeadline() {
+
+    OfferSnapshot original = readSnapshot();
+
+    SQLException exception =
+            executeRejectedUpdate(
+                    """
+                    UPDATE loan_offers
+                    SET status = 'EXPIRED',
+                        expires_at =
+                            issued_at + INTERVAL '1 second'
+                    WHERE id = ?
+                    """
+            );
+
+    assertEquals(
+            "23514",
+            exception.getSQLState()
+    );
+
+    assertTrue(
+            exception.getMessage().contains(
+                    "Loan offer validity timestamps cannot be modified"
+            ),
+            exception.getMessage()
+    );
+
+    assertEquals(
+            original,
+            readSnapshot()
+    );
+
+    assertNull(
+            readContract().get("expires_at")
+    );
+
+    assertEquals(
+            "ISSUED",
+            readStatus()
+    );
+
+    assertEquals(
+            0L,
+            auditCount("EXPIRED")
+    );
+
+    assertEquals(
+            1L,
+            activeOfferCount()
+    );
+}
+
+
+// ==========================================
+// HISTORICAL EXPIRATION REJECTION HELPER
+// ==========================================
+
+private void assertHistoricalExpirationRejected() {
+
+    OfferSnapshot original = readSnapshot();
+
+    assertEquals(
+            "ISSUED",
+            original.status()
+    );
+
+    assertNull(
+            original.contract().get("expires_at")
+    );
+
+    SQLException exception =
+            executeRejectedUpdate(
+                    """
+                    UPDATE loan_offers
+                    SET status = 'EXPIRED'
+                    WHERE id = ?
+                    """
+            );
+
+    assertEquals(
+            "23514",
+            exception.getSQLState(),
+            exception.getMessage()
+    );
+
+    assertTrue(
+            exception.getMessage().contains(
+                    "Loan offer has no expiration deadline"
+            ),
+            exception.getMessage()
+    );
+
+    org.postgresql.util.PSQLException pgException =
+            assertInstanceOf(
+                    org.postgresql.util.PSQLException.class,
+                    exception
+            );
+
+    assertNotNull(
+            pgException.getServerErrorMessage()
+    );
+
+    assertEquals(
+            "chk_loan_offer_expiration_deadline_required",
+            pgException.getServerErrorMessage()
+                    .getConstraint()
+    );
+
+    assertEquals(
+            original,
+            readSnapshot()
+    );
+
+    assertEquals(
+            0L,
+            auditCount("EXPIRED")
+    );
+
+    assertEquals(
+            1L,
+            activeOfferCount()
+    );
+}
+
 }

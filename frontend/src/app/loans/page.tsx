@@ -1,0 +1,2 @@
+import {PublicShell,Card,Action,Notice} from '@/components/ui';
+export default function Page(){return <PublicShell><section className="section rise"><h1 className="editorial">Financing for your goals.</h1><Notice>Product concepts only. No live lending terms or applications are available here.</Notice><div className="cards">{['Personal financing','Business financing'].map(t=><Card key={t}><h2>{t}</h2><p>Explore repayment scenarios before making a decision.</p><Action href="/calculator">Estimate repayments</Action></Card>)}</div></section></PublicShell>}

@@ -176,4 +176,23 @@ public class CustomerService {
 
         return customerRepository.saveAndFlush(customer);
     }
+
+
+    @Transactional(readOnly = true)
+    public Customer getMyProfile() {
+
+        UserAccount user = getActiveBorrower();
+
+        if (user.getCustomerId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Customer profile not found");
+        }
+
+        return customerRepository
+                .findById(user.getCustomerId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Customer profile not found"));
+    }
 }

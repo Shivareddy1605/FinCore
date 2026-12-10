@@ -2,27 +2,31 @@
 package com.fincore.api.controller;
 
 import com.fincore.api.dto.LoanApplicationResponse;
+import com.fincore.api.dto.LoanDecisionRequest;
+
 import com.fincore.api.service.LoanOperationsService;
+import com.fincore.api.service.LoanDecisionService;
+
+import jakarta.validation.Valid;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import com.fincore.api.dto.LoanDecisionRequest;
-import com.fincore.api.service.LoanDecisionService;
-
-import jakarta.validation.Valid;
-import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.RequestBody;
 
 import java.util.UUID;
 
@@ -31,6 +35,7 @@ import java.util.UUID;
 public class LoanOperationsController {
 
     private final LoanOperationsService loanOperationsService;
+
     private final LoanDecisionService loanDecisionService;
 
     public LoanOperationsController(
@@ -48,6 +53,7 @@ public class LoanOperationsController {
             @RequestParam(defaultValue = "20") int size) {
 
         if (page < 0 || size < 1 || size > 100) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Page must be non-negative and size must be between 1 and 100");
@@ -64,7 +70,8 @@ public class LoanOperationsController {
 
         return loanOperationsService.findSubmittedApplications(
                 staffId,
-                pageable);
+                pageable
+        );
     }
 
     @PostMapping("/{applicationId}/start-review")
@@ -76,27 +83,26 @@ public class LoanOperationsController {
 
         return loanOperationsService.startReview(
                 staffId,
-                applicationId);
+                applicationId
+        );
     }
 
-@PostMapping(
-        value = "/{applicationId}/decision",
-        consumes = MediaType.APPLICATION_JSON_VALUE
-)
-public LoanApplicationResponse recordDecision(
-        @AuthenticationPrincipal Jwt jwt,
-        @PathVariable UUID applicationId,
-        @Valid @RequestBody LoanDecisionRequest request) {
+    @PostMapping(
+            value = "/{applicationId}/decision",
+            consumes = MediaType.APPLICATION_JSON_VALUE
+    )
+    public LoanApplicationResponse recordDecision(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID applicationId,
+            @Valid @RequestBody LoanDecisionRequest request) {
 
-    UUID staffId = UUID.fromString(jwt.getSubject());
+        UUID staffId = UUID.fromString(jwt.getSubject());
 
-    return loanDecisionService.recordDecision(
-            staffId,
-            applicationId,
-            request.decision(),
-            request.reason()
-    );
-}
-
-
+        return loanDecisionService.recordDecision(
+                staffId,
+                applicationId,
+                request.decision(),
+                request.reason()
+        );
+    }
 }

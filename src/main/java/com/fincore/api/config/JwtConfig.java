@@ -2,6 +2,7 @@
 package com.fincore.api.config;
 
 import java.util.Base64;
+import java.util.UUID;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -11,7 +12,15 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -23,37 +32,103 @@ public class JwtConfig {
 
     @Bean
     public SecretKey jwtSecretKey(
-            @Value("${fincore.jwt.secret}") String encodedSecret) {
+            @Value("${fincore.jwt.secret}")
+            String encodedSecret) {
 
-        byte[] keyBytes = Base64.getDecoder().decode(encodedSecret);
+        byte[] keyBytes =
+                Base64.getDecoder().decode(encodedSecret);
 
         if (keyBytes.length < 32) {
+
             throw new IllegalArgumentException(
                     "JWT secret must be at least 256 bits");
         }
 
-        return new SecretKeySpec(keyBytes, "HmacSHA256");
+        return new SecretKeySpec(
+                keyBytes,
+                "HmacSHA256"
+        );
     }
 
     @Bean
-    public JwtEncoder jwtEncoder(SecretKey jwtSecretKey) {
+    public JwtEncoder jwtEncoder(
+            SecretKey jwtSecretKey) {
+
         return new NimbusJwtEncoder(
-                new ImmutableSecret<>(jwtSecretKey));
+                new ImmutableSecret<>(jwtSecretKey)
+        );
     }
 
     @Bean
     public JwtDecoder jwtDecoder(
             SecretKey jwtSecretKey,
-            @Value("${fincore.jwt.issuer}") String issuer) {
+            @Value("${fincore.jwt.issuer}")
+            String issuer) {
 
         NimbusJwtDecoder decoder = NimbusJwtDecoder
                 .withSecretKey(jwtSecretKey)
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
 
-        // Validate standard JWT timestamps and required issuer.
+        // Existing timestamp and issuer validation.
+
+        OAuth2TokenValidator<Jwt> standardValidator =
+                JwtValidators.createDefaultWithIssuer(
+                        issuer
+                );
+
+        // ==========================================
+        // SYSTEM ACTOR JWT PROTECTION
+        // ==========================================
+
+        OAuth2TokenValidator<Jwt> systemActorValidator =
+                token -> {
+
+                    UUID subject;
+
+                    try {
+
+                        subject = UUID.fromString(
+                                token.getSubject()
+                        );
+
+                    } catch (
+                            IllegalArgumentException
+                            | NullPointerException exception) {
+
+                        return OAuth2TokenValidatorResult.failure(
+                                new OAuth2Error(
+                                        "invalid_token",
+                                        "Invalid token subject",
+                                        null
+                                )
+                        );
+                    }
+
+                    String role =
+                            token.getClaimAsString("role");
+
+                    if (SystemActorIdentity.isSystemAccount(
+                            subject,
+                            role)) {
+
+                        return OAuth2TokenValidatorResult.failure(
+                                new OAuth2Error(
+                                        "invalid_token",
+                                        "System authentication is not permitted",
+                                        null
+                                )
+                        );
+                    }
+
+                    return OAuth2TokenValidatorResult.success();
+                };
+
         decoder.setJwtValidator(
-                JwtValidators.createDefaultWithIssuer(issuer)
+                new DelegatingOAuth2TokenValidator<>(
+                        standardValidator,
+                        systemActorValidator
+                )
         );
 
         return decoder;

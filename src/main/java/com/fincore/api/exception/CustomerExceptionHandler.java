@@ -27,6 +27,12 @@ public class CustomerExceptionHandler {
     private static final String ACCEPTANCE_DEADLINE_CONSTRAINT =
             "chk_loan_offer_acceptance_deadline";
 
+    private static final String EXPIRATION_DEADLINE_CONSTRAINT =
+            "chk_loan_offer_expiration_deadline";
+
+    private static final String EXPIRATION_DEADLINE_REQUIRED_CONSTRAINT =
+            "chk_loan_offer_expiration_deadline_required";
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<String> handleDataIntegrityViolation(
             DataIntegrityViolationException exception) {
@@ -36,7 +42,7 @@ public class CustomerExceptionHandler {
         while (cause != null) {
 
             // ==========================================
-            // LOAN OFFER ACCEPTANCE DEADLINE
+            // LOAN OFFER DEADLINE PROTECTION
             // ==========================================
 
             if (cause instanceof PSQLException pgException
@@ -46,15 +52,52 @@ public class CustomerExceptionHandler {
                 ServerErrorMessage serverError =
                         pgException.getServerErrorMessage();
 
-                if (serverError != null
-                        && ACCEPTANCE_DEADLINE_CONSTRAINT.equals(
-                                serverError.getConstraint())) {
+                if (serverError != null) {
 
-                    return ResponseEntity
-                            .status(HttpStatus.CONFLICT)
-                            .body(
-                                    "Loan offer acceptance deadline has expired"
-                            );
+                    String constraint =
+                            serverError.getConstraint();
+
+                    // ==================================
+                    // ACCEPTANCE DEADLINE
+                    // ==================================
+
+                    if (ACCEPTANCE_DEADLINE_CONSTRAINT.equals(
+                            constraint)) {
+
+                        return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(
+                                        "Loan offer acceptance deadline has expired"
+                                );
+                    }
+
+                    // ==================================
+                    // PREMATURE EXPIRATION
+                    // ==================================
+
+                    if (EXPIRATION_DEADLINE_CONSTRAINT.equals(
+                            constraint)) {
+
+                        return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(
+                                        "Loan offer expiration deadline has not been reached"
+                                );
+                    }
+
+                    // ==================================
+                    // MISSING EXPIRATION DEADLINE
+                    // ==================================
+
+                    if (EXPIRATION_DEADLINE_REQUIRED_CONSTRAINT.equals(
+                            constraint)) {
+
+                        return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(
+                                        "Loan offer has no expiration deadline"
+                                );
+                    }
                 }
             }
 

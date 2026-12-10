@@ -1,4 +1,7 @@
+
 package com.fincore.api.service;
+
+import com.fincore.api.config.SystemActorIdentity;
 
 import com.fincore.api.dto.LoginRequest;
 import com.fincore.api.dto.LoginResponse;
@@ -17,126 +20,149 @@ import java.util.UUID;
 @Service
 public class AuthService {
 
-        private final UserAccountRepository userAccountRepository;
-        private final PasswordEncoder passwordEncoder;
-        private final JwtService jwtService;
-        private final LoginRateLimiter loginRateLimiter;
-        private final ClientOriginRateLimiter clientOriginRateLimiter;
+    private final UserAccountRepository userAccountRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final LoginRateLimiter loginRateLimiter;
+    private final ClientOriginRateLimiter clientOriginRateLimiter;
 
-        public AuthService(
-                        UserAccountRepository userAccountRepository,
-                        PasswordEncoder passwordEncoder,
-                        JwtService jwtService,
-                        LoginRateLimiter loginRateLimiter,
-                        ClientOriginRateLimiter clientOriginRateLimiter) {
+    public AuthService(
+            UserAccountRepository userAccountRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            LoginRateLimiter loginRateLimiter,
+            ClientOriginRateLimiter clientOriginRateLimiter) {
 
-                this.userAccountRepository = userAccountRepository;
-                this.passwordEncoder = passwordEncoder;
-                this.jwtService = jwtService;
-                this.loginRateLimiter = loginRateLimiter;
-                this.clientOriginRateLimiter = clientOriginRateLimiter;
+        this.userAccountRepository = userAccountRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.loginRateLimiter = loginRateLimiter;
+        this.clientOriginRateLimiter = clientOriginRateLimiter;
+    }
+
+    public UUID register(RegisterRequest request) {
+
+        String email = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        // Reserve the dedicated system email address.
+
+        if (SystemActorIdentity.EMAIL.equals(email)
+                || userAccountRepository.existsByEmail(email)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Email already registered");
         }
 
-        public UUID register(RegisterRequest request) {
+        UserAccount user =
+                new UserAccount(UUID.randomUUID());
 
-                String email = request.email()
-                                .trim()
-                                .toLowerCase(Locale.ROOT);
+        user.setEmail(email);
 
-                if (userAccountRepository.existsByEmail(email)) {
+        user.setPasswordHash(
+                passwordEncoder.encode(request.password()));
+
+        user.setRole("BORROWER");
+
+        user.setStatus("ACTIVE");
+
+        return userAccountRepository
+                .saveAndFlush(user)
+                .getId();
+    }
+
+    public LoginResponse login(LoginRequest request) {
+
+        String email = request.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        return loginRateLimiter.withEmailLock(email, () -> {
+
+            if (loginRateLimiter.isBlocked(email)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "Too many failed login attempts. Try again later");
+            }
+
+            UserAccount user =
+                    userAccountRepository.findByEmail(email)
+                            .orElse(null);
+
+            // ==========================================
+            // INTERACTIVE SYSTEM LOGIN PROTECTION
+            // ==========================================
+
+            if (user == null
+                    || SystemActorIdentity.isSystemAccount(
+                            user.getId(),
+                            user.getRole())
+                    || !passwordEncoder.matches(
+                            request.password(),
+                            user.getPasswordHash())) {
+
+                loginRateLimiter.recordFailure(email);
+
+                throw new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                        "Invalid email or password");
+            }
+
+            if (!"ACTIVE".equals(user.getStatus())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Account is not active");
+            }
+
+            loginRateLimiter.clearFailures(email);
+
+            String accessToken =
+                    jwtService.generateToken(user);
+
+            return new LoginResponse(
+                    user.getId(),
+                    user.getEmail(),
+                    user.getRole(),
+                    "Login successful",
+                    accessToken);
+        });
+    }
+
+    public LoginResponse login(
+            LoginRequest request,
+            String clientAddress) {
+
+        return clientOriginRateLimiter.withClientLock(
+                clientAddress,
+                () -> {
+
+                    if (clientOriginRateLimiter
+                            .isBlocked(clientAddress)) {
+
                         throw new ResponseStatusException(
-                                        HttpStatus.CONFLICT,
-                                        "Email already registered");
-                }
+                                HttpStatus.TOO_MANY_REQUESTS,
+                                "Too many failed login attempts from this client");
+                    }
 
-                UserAccount user = new UserAccount(UUID.randomUUID());
+                    try {
 
-                user.setEmail(email);
-                user.setPasswordHash(
-                                passwordEncoder.encode(request.password()));
-                user.setRole("BORROWER");
-                user.setStatus("ACTIVE");
+                        return login(request);
 
-                return userAccountRepository.saveAndFlush(user).getId();
-        }
+                    } catch (ResponseStatusException exception) {
 
-        public LoginResponse login(LoginRequest request) {
+                        if (exception.getStatusCode()
+                                .equals(HttpStatus.UNAUTHORIZED)) {
 
-                String email = request.email()
-                                .trim()
-                                .toLowerCase(Locale.ROOT);
-
-                return loginRateLimiter.withEmailLock(email, () -> {
-
-                        if (loginRateLimiter.isBlocked(email)) {
-                                throw new ResponseStatusException(
-                                                HttpStatus.TOO_MANY_REQUESTS,
-                                                "Too many failed login attempts. Try again later");
+                            clientOriginRateLimiter.tryRecordFailure(
+                                    clientAddress);
                         }
 
-                        UserAccount user = userAccountRepository.findByEmail(email)
-                                        .orElse(null);
-
-                        if (user == null ||
-                                        !passwordEncoder.matches(
-                                                        request.password(),
-                                                        user.getPasswordHash())) {
-
-                                loginRateLimiter.recordFailure(email);
-
-                                throw new ResponseStatusException(
-                                                HttpStatus.UNAUTHORIZED,
-                                                "Invalid email or password");
-                        }
-
-                        if (!"ACTIVE".equals(user.getStatus())) {
-                                throw new ResponseStatusException(
-                                                HttpStatus.FORBIDDEN,
-                                                "Account is not active");
-                        }
-
-                        loginRateLimiter.clearFailures(email);
-
-                        String accessToken = jwtService.generateToken(user);
-
-                        return new LoginResponse(
-                                        user.getId(),
-                                        user.getEmail(),
-                                        user.getRole(),
-                                        "Login successful",
-                                        accessToken);
+                        throw exception;
+                    }
                 });
-        }
-
-        public LoginResponse login(
-                        LoginRequest request,
-                        String clientAddress) {
-
-                return clientOriginRateLimiter.withClientLock(
-                                clientAddress,
-                                () -> {
-
-                                        if (clientOriginRateLimiter.isBlocked(clientAddress)) {
-                                                throw new ResponseStatusException(
-                                                                HttpStatus.TOO_MANY_REQUESTS,
-                                                                "Too many failed login attempts from this client");
-                                        }
-
-                                        try {
-                                                return login(request);
-
-                                        } catch (ResponseStatusException exception) {
-
-                                                if (exception.getStatusCode()
-                                                                .equals(HttpStatus.UNAUTHORIZED)) {
-
-                                                        clientOriginRateLimiter.tryRecordFailure(
-                                                                        clientAddress);
-                                                }
-
-                                                throw exception;
-                                        }
-                                });
-        }
-
+    }
 }

@@ -47,4 +47,10 @@ public class CustomerController {
                 request.getEmail(),
                 request.getPhoneNumber());
     }
+
+
+    @GetMapping("/me")
+    public Customer getMyProfile() {
+        return customerService.getMyProfile();
+    }
 }

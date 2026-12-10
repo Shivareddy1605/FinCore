@@ -46,7 +46,15 @@ public class SecurityConfig {
                                                                 // Loan offer lifecycle endpoints.
                                                                 "/api/operations/loan-offers/*/issue",
                                                                 "/api/operations/loan-offers/*/withdraw",
-                                                                "/api/loan-offers/*/accept"))
+                                                                "/api/operations/loan-offers/*/expire",
+                                                                "/api/loan-offers/*/accept")
+        .ignoringRequestMatchers(
+            org.springframework.security.web.servlet.util.matcher
+                .PathPatternRequestMatcher.withDefaults()
+                .matcher(HttpMethod.POST, "/api/customers"),
+            org.springframework.security.web.servlet.util.matcher
+                .PathPatternRequestMatcher.withDefaults()
+                .matcher(HttpMethod.PUT, "/api/customers/*")))
 
                                 // =====================================
                                 // AUTHENTICATION

@@ -1,0 +1,2 @@
+import {PublicShell} from '@/components/ui';
+export default function Page(){return <PublicShell><section className="section rise"><p className="eyebrow">PRECISION FINANCE</p><h1 className="editorial">A more considered approach.</h1><p className="lead">FinCore is a lending platform under development, designed around clear terms, informed decisions and accessible financial planning.</p></section></PublicShell>}
