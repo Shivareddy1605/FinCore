@@ -28,3 +28,16 @@ export async function session(): Promise<{state:'valid'; role:Role; userId:strin
     return {state:'valid',role:c.role,userId:c.sub};
   } catch { return {state:'unavailable'}; }
 }
+
+export function trustedOrigin(requestOrigin: string | null, fallbackOrigin: string): string | null {
+  if (!requestOrigin) return null;
+  const allowed = new Set([process.env.FINCORE_APP_ORIGIN || fallbackOrigin]);
+  if (process.env.NODE_ENV === 'development') {
+    allowed.add('http://localhost:3000');
+    allowed.add('http://127.0.0.1:3000');
+    for (const origin of (process.env.FINCORE_DEV_ORIGINS || '').split(',')) {
+      if (origin.trim()) allowed.add(origin.trim());
+    }
+  }
+  return allowed.has(requestOrigin) ? requestOrigin : null;
+}

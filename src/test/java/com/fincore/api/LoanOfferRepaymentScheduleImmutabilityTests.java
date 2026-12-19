@@ -228,7 +228,7 @@ class LoanOfferRepaymentScheduleImmutabilityTests {
     void repaymentScheduleCannotBeTruncated() {
 
         assertMutationRejected(
-                "TRUNCATE TABLE loan_offer_repayment_schedule"
+                "TRUNCATE TABLE loan_offer_repayment_schedule, loan_demo_installment_payments"
         );
 
         assertOriginalInstallmentUnchanged();

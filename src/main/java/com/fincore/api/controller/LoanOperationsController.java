@@ -34,75 +34,108 @@ import java.util.UUID;
 @RequestMapping("/api/operations/loan-applications")
 public class LoanOperationsController {
 
-    private final LoanOperationsService loanOperationsService;
+        private final LoanOperationsService loanOperationsService;
 
-    private final LoanDecisionService loanDecisionService;
+        private final LoanDecisionService loanDecisionService;
 
-    public LoanOperationsController(
-            LoanOperationsService loanOperationsService,
-            LoanDecisionService loanDecisionService) {
+        public LoanOperationsController(
+                        LoanOperationsService loanOperationsService,
+                        LoanDecisionService loanDecisionService) {
 
-        this.loanOperationsService = loanOperationsService;
-        this.loanDecisionService = loanDecisionService;
-    }
-
-    @GetMapping("/submitted")
-    public Page<LoanApplicationResponse> findSubmitted(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-
-        if (page < 0 || size < 1 || size > 100) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Page must be non-negative and size must be between 1 and 100");
+                this.loanOperationsService = loanOperationsService;
+                this.loanDecisionService = loanDecisionService;
         }
 
-        UUID staffId = UUID.fromString(jwt.getSubject());
+        @GetMapping("/submitted")
+        public Page<LoanApplicationResponse> findSubmitted(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @RequestParam(defaultValue = "0") int page,
+                        @RequestParam(defaultValue = "20") int size) {
 
-        PageRequest pageable = PageRequest.of(
-                page,
-                size,
-                Sort.by(
-                        Sort.Direction.DESC,
-                        "createdAt").and(Sort.by("id")));
+                if (page < 0 || size < 1 || size > 100) {
 
-        return loanOperationsService.findSubmittedApplications(
-                staffId,
-                pageable
-        );
-    }
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_REQUEST,
+                                        "Page must be non-negative and size must be between 1 and 100");
+                }
 
-    @PostMapping("/{applicationId}/start-review")
-    public LoanApplicationResponse startReview(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable UUID applicationId) {
+                UUID staffId = UUID.fromString(jwt.getSubject());
 
-        UUID staffId = UUID.fromString(jwt.getSubject());
+                PageRequest pageable = PageRequest.of(
+                                page,
+                                size,
+                                Sort.by(
+                                                Sort.Direction.DESC,
+                                                "createdAt").and(Sort.by("id")));
 
-        return loanOperationsService.startReview(
-                staffId,
-                applicationId
-        );
-    }
+                return loanOperationsService.findSubmittedApplications(
+                                staffId,
+                                pageable);
+        }
 
-    @PostMapping(
-            value = "/{applicationId}/decision",
-            consumes = MediaType.APPLICATION_JSON_VALUE
-    )
-    public LoanApplicationResponse recordDecision(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable UUID applicationId,
-            @Valid @RequestBody LoanDecisionRequest request) {
+        @PostMapping("/{applicationId}/start-review")
+        public LoanApplicationResponse startReview(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId) {
 
-        UUID staffId = UUID.fromString(jwt.getSubject());
+                UUID staffId = UUID.fromString(jwt.getSubject());
 
-        return loanDecisionService.recordDecision(
-                staffId,
-                applicationId,
-                request.decision(),
-                request.reason()
-        );
-    }
+                return loanOperationsService.startReview(
+                                staffId,
+                                applicationId);
+        }
+
+        @PostMapping(value = "/{applicationId}/decision", consumes = MediaType.APPLICATION_JSON_VALUE)
+        public LoanApplicationResponse recordDecision(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId,
+                        @Valid @RequestBody LoanDecisionRequest request) {
+
+                UUID staffId = UUID.fromString(jwt.getSubject());
+
+                return loanDecisionService.recordDecision(
+                                staffId,
+                                applicationId,
+                                request.decision(),
+                                request.reason());
+        }
+
+        @GetMapping
+        public Page<LoanApplicationResponse> findApplications(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @RequestParam(defaultValue = "SUBMITTED") String status,
+                        @RequestParam(defaultValue = "0") int page,
+                        @RequestParam(defaultValue = "20") int size) {
+
+                if (page < 0 || size < 1 || size > 100) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_REQUEST,
+                                        "Invalid pagination parameters");
+                }
+
+                UUID staffId = UUID.fromString(jwt.getSubject());
+
+                PageRequest pageable = PageRequest.of(
+                                page,
+                                size,
+                                Sort.by(Sort.Direction.DESC, "createdAt")
+                                                .and(Sort.by("id")));
+
+                return loanOperationsService.findApplicationsByStatus(
+                                staffId,
+                                status,
+                                pageable);
+        }
+
+        @GetMapping("/{applicationId}")
+        public LoanApplicationResponse findApplication(
+                        @AuthenticationPrincipal Jwt jwt,
+                        @PathVariable UUID applicationId) {
+
+                UUID staffId = UUID.fromString(jwt.getSubject());
+
+                return loanOperationsService.findApplicationById(
+                                staffId,
+                                applicationId);
+        }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { backend, claims, COOKIE } from '@/lib/session';
+import { backend, claims, COOKIE, trustedOrigin } from '@/lib/session';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const statuses=['SUBMITTED','UNDER_REVIEW','APPROVED','REJECTED'];
 const reply=(message:string,status:number)=>NextResponse.json({message},{status,headers:{'Cache-Control':'no-store'}});
@@ -11,7 +11,7 @@ async function forward(req:NextRequest,{params}:{params:Promise<{path:string[]}>
  const appAction=p.length===3&&p[0]==='loan-applications'&&uuid.test(p[1])&&((p[2]==='offers'&&['GET','POST'].includes(m))||(['start-review','decision'].includes(p[2])&&m==='POST'));
  const offerAction=p.length===3&&p[0]==='loan-offers'&&uuid.test(p[1])&&['issue','withdraw','expire'].includes(p[2])&&m==='POST';
  if(!list&&!detail&&!appAction&&!offerAction)return reply('Not found.',404);
- if(m==='POST'&&req.headers.get('origin')!==(process.env.FINCORE_APP_ORIGIN||req.nextUrl.origin))return reply('Request origin rejected.',403);
+ if(m==='POST'&&!trustedOrigin(req.headers.get('origin'),req.nextUrl.origin))return reply('Request origin rejected.',403);
  const token=(await cookies()).get(COOKIE)?.value;const c=token?claims(token):null;
  if(!token||!c)return reply('Sign in again.',401);
  if(!['OPERATIONS','ADMIN'].includes(c.role))return reply('Staff access required.',403);

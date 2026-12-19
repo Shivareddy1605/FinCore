@@ -1,14 +1,255 @@
-'use client';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
-import { Brand, Notice, ThemeToggle } from './ui';
-import Borrower from './borrower';
-import Operations from './operations';
-import type { Role } from '@/lib/session';
-export default function Workspace({role}:{role:Role}) {
- const [collapsed,setCollapsed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');const router=useRouter();
- async function logout(){if(busy)return;setBusy(true);setError('');try{const res=await fetch('/api/auth/logout',{method:'POST'});if(!res.ok)throw new Error();router.replace('/login');router.refresh()}catch{setError('Unable to sign out. Please retry.');setBusy(false)}}
- const borrower=role==='BORROWER';
- return <div className={`workspace ${collapsed?'collapsed':''}`}><aside className="sidebar"><Brand/><button onClick={()=>setCollapsed(!collapsed)} aria-label={collapsed?'Expand sidebar':'Collapse sidebar'}>{collapsed?'›':'‹'}</button><nav aria-label="Workspace navigation"><Link href={borrower?'/dashboard':role==='ADMIN'?'/admin':'/operations'} aria-current="page"><span>◫</span><span className="sidebar-label">Overview</span></Link>{(borrower?['Documents','Settings']:['Settings']).map(label=><span key={label} className="disabled-link"><span>▤</span><span className="sidebar-label">{label} · planned</span></span>)}{!borrower&&<><a href="#queue">Application queue</a><a href="#offers">Offer management</a></>}{borrower&&<><a href="#profile">Customer profile</a><a href="#loan-form">Apply for a loan</a><a href="#applications">Applications</a><a href="#loan-offers">Loan offers</a><Link href="/futurelab">FutureLab</Link></>}</nav><Link href="/support">Help</Link><button onClick={logout} disabled={busy}>{busy?'Signing out…':'Sign out'}</button></aside><main className="workspace-main rise"><div className="workspace-top"><p className="eyebrow">{role} WORKSPACE</p><ThemeToggle/></div><h1 className="editorial">{borrower?'Your financial overview.':role==='ADMIN'?'Administration.':'Operations workspace.'}</h1><Notice kind="success">Signed in. Your session was verified by FinCore.</Notice>{error&&<Notice kind="error">{error}</Notice>}{borrower?<Borrower/>:<Operations/>}</main></div>
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { Role } from "@/lib/session";
+
+import { Brand, Notice, ThemeToggle } from "./ui";
+import Borrower from "./borrower";
+import Operations from "./operations";
+import AdminOverview from "./admin-overview";
+
+export default function Workspace({
+  role,
+  applicationDetails,
+}: {
+  role: Role;
+  applicationDetails?: ReactNode;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const drawer = useRef<HTMLDialogElement>(null);
+  const router = useRouter();
+
+  const borrower = role === "BORROWER";
+
+  const home = borrower
+    ? "/dashboard"
+    : role === "ADMIN"
+      ? "/admin"
+      : "/operations";
+
+  const links = borrower
+    ? [
+        ["◫", "Overview", home],
+        ["♙", "Customer profile", "#profile"],
+        ["＋", "Apply for a loan", "#loan-form"],
+        ["▤", "Applications", "#applications"],
+        ["◇", "Loan offers", "#loan-offers"],
+        ["↗", "FutureLab", "/futurelab"],
+      ]
+    : [
+        ["◫", "Overview", home],
+        ["▤", "Application queue", `${home}#queue`],
+        ["◇", "Offer management", `${home}#offers`],
+      ];
+
+  function closeDrawer() {
+    drawer.current?.close();
+  }
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 901px)");
+
+    const closeOnDesktop = () => {
+      if (media.matches) drawer.current?.close();
+    };
+
+    media.addEventListener("change", closeOnDesktop);
+
+    return () =>
+      media.removeEventListener("change", closeOnDesktop);
+  }, []);
+
+  async function logout() {
+    if (busy) return;
+
+    setBusy(true);
+    setError("");
+    closeDrawer();
+
+    try {
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+      });
+
+      if (!res.ok) throw new Error();
+
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      setError("Unable to sign out. Please retry.");
+      setBusy(false);
+    }
+  }
+
+  function navigation() {
+    return (
+      <>
+        <nav aria-label="Workspace navigation">
+          {links.map(([symbol, label, href]) =>
+            href.startsWith("#") ? (
+              <a
+                key={href}
+                href={href}
+                aria-label={label}
+                title={label}
+                onClick={closeDrawer}
+              >
+                <span aria-hidden="true">{symbol}</span>
+                <span className="sidebar-label">{label}</span>
+              </a>
+            ) : (
+              <Link
+                key={href}
+                href={href}
+                aria-label={label}
+                title={label}
+                aria-current={
+                  href === home && !applicationDetails
+                    ? "page"
+                    : undefined
+                }
+                onClick={closeDrawer}
+              >
+                <span aria-hidden="true">{symbol}</span>
+                <span className="sidebar-label">{label}</span>
+              </Link>
+            )
+          )}
+
+          {(borrower ? ["Documents", "Settings"] : ["Settings"]).map(
+            (label) => (
+              <span className="disabled-link" key={label}>
+                <span aria-hidden="true">▤</span>
+                <span className="sidebar-label">
+                  {label} · planned
+                </span>
+              </span>
+            )
+          )}
+        </nav>
+
+        <Link
+          href="/support"
+          onClick={closeDrawer}
+          className="workspace-nav-action"
+          aria-label="Help"
+        >
+          <span aria-hidden="true">?</span>
+          <span className="sidebar-label">Help</span>
+        </Link>
+
+        <button
+          className="workspace-nav-action"
+          onClick={logout}
+          disabled={busy}
+          aria-label="Sign out"
+        >
+          <span aria-hidden="true">↪</span>
+          <span className="sidebar-label">
+            {busy ? "Signing out…" : "Sign out"}
+          </span>
+        </button>
+      </>
+    );
+  }
+
+  return (
+    <div className={`workspace ${collapsed ? "collapsed" : ""}`}>
+      <aside className="sidebar">
+        <Brand />
+
+        <button
+          className="sidebar-collapse"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={
+            collapsed ? "Expand sidebar" : "Collapse sidebar"
+          }
+          aria-expanded={!collapsed}
+        >
+          {collapsed ? "›" : "‹"}
+        </button>
+
+        {navigation()}
+      </aside>
+
+      <header className="workspace-mobile-bar">
+        <Brand />
+
+        <button
+          className="action"
+          aria-haspopup="dialog"
+          aria-controls="workspace-drawer"
+          onClick={() => drawer.current?.showModal()}
+        >
+          Menu <span aria-hidden="true">☰</span>
+        </button>
+      </header>
+
+      <dialog
+        ref={drawer}
+        id="workspace-drawer"
+        className="workspace-drawer"
+        aria-label="Workspace menu"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) closeDrawer();
+        }}
+      >
+        <div className="workspace-drawer-content">
+          <div className="workspace-top">
+            <Brand />
+
+            <button
+              className="action"
+              onClick={closeDrawer}
+              aria-label="Close menu"
+            >
+              Close
+            </button>
+          </div>
+
+          {navigation()}
+        </div>
+      </dialog>
+
+      <main className="workspace-main rise">
+        <div className="workspace-top">
+          <p className="eyebrow">{role} WORKSPACE</p>
+          <ThemeToggle />
+        </div>
+
+        <h1 className="editorial">
+          {applicationDetails
+            ? "Loan application."
+            : borrower
+              ? "Your financial overview."
+              : role === "ADMIN"
+                ? "Administration."
+                : "Operations workspace."}
+        </h1>
+
+        <Notice kind="success">
+          Signed in. Your session was verified by FinCore.
+        </Notice>
+
+        {error && <Notice kind="error">{error}</Notice>}
+
+        {borrower ? (
+          <Borrower />
+        ) : applicationDetails ? (
+          applicationDetails
+        ) : (
+          <>
+            {role === "ADMIN" && <AdminOverview />}
+            <Operations />
+          </>
+        )}
+      </main>
+    </div>
+  );
 }

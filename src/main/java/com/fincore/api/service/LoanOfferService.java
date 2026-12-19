@@ -1,6 +1,7 @@
 
 package com.fincore.api.service;
 
+import com.fincore.api.config.SystemActorIdentity;
 import com.fincore.api.dto.LoanCalculationResult;
 import com.fincore.api.dto.RepaymentInstallment;
 
@@ -562,6 +563,32 @@ public class LoanOfferService {
         // operations or admin account.
 
         verifyActiveStaff(staffId);
+
+        return expireOfferInternal(staffId, offerId);
+    }
+
+    // Internal automation only; never exposed through a REST endpoint.
+    @Transactional
+    public LoanOffer expireAutomatically(UUID offerId) {
+
+        UserAccount actor = userAccountRepository
+                .findById(SystemActorIdentity.ID)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Expiration system account not available"));
+
+        if (!SystemActorIdentity.ROLE.equals(actor.getRole())
+                || !SystemActorIdentity.EMAIL.equals(actor.getEmail())
+                || !"ACTIVE".equals(actor.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Active expiration system account required");
+        }
+
+        return expireOfferInternal(SystemActorIdentity.ID, offerId);
+    }
+
+    private LoanOffer expireOfferInternal(UUID staffId, UUID offerId) {
 
         if (offerId == null) {
 

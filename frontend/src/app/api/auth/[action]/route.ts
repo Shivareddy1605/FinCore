@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { backend, claims, COOKIE, destination } from '@/lib/session';
+import { backend, claims, COOKIE, destination, trustedOrigin } from '@/lib/session';
 const reply = (body: object, status=200) => NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function POST(req: NextRequest,{params}:{params:Promise<{action:string}>}) {
   const {action}=await params;
   // Browser POSTs must originate from the application itself. Configure the public origin behind a reverse proxy.
-  const origin=process.env.FINCORE_APP_ORIGIN || req.nextUrl.origin;
-  if (req.headers.get('origin')!==origin) return reply({message:'Request origin rejected.'},403);
+  const origin=trustedOrigin(req.headers.get('origin'),req.nextUrl.origin);
+  if (!origin) return reply({message:'Request origin rejected.'},403);
   const secure=origin.startsWith('https://');
   const options={httpOnly:true,secure,sameSite:'lax' as const,path:'/'};
   if(action==='logout') {const res=reply({message:'Signed out.'});res.cookies.set(COOKIE,'',{...options,maxAge:0});return res;}

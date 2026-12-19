@@ -1,0 +1,2 @@
+# FE.2.1 Responsive update
+Extract into the existing frontend directory. Replaces globals.css, workspace.tsx and ui.tsx only. No dependencies, APIs, sessions, backend, or business logic changed. Mobile workspace uses native modal dialog with Escape and automatic focus return; desktop sidebar retains collapse. Test locally at 360, 390, 430, 768, 1024, 1366 and 1920px. Verify existing workflows and no horizontal page overflow; repayment table should scroll internally. Run TypeScript, ESLint and production build before runtime checks.

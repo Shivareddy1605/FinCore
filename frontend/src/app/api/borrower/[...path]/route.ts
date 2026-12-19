@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { backend, claims, COOKIE } from '@/lib/session';
+import { backend, claims, COOKIE, trustedOrigin } from '@/lib/session';
 
 const json = (message: string, status: number) => NextResponse.json({message}, {status, headers:{'Cache-Control':'no-store'}});
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,7 +14,7 @@ function allowed(p: string[], m: string) {
 async function forward(req:NextRequest,{params}:{params:Promise<{path:string[]}>}) {
   const {path}=await params; const method=req.method;
   if(!allowed(path,method)) return json('Not found.',404);
-  if(method!=='GET' && req.headers.get('origin')!==(process.env.FINCORE_APP_ORIGIN || req.nextUrl.origin)) return json('Request origin rejected.',403);
+  if(method!=='GET' && !trustedOrigin(req.headers.get('origin'),req.nextUrl.origin)) return json('Request origin rejected.',403);
   const token=(await cookies()).get(COOKIE)?.value;
   const c=token?claims(token):null;
   if(!token||!c) return json('Sign in again to continue.',401);

@@ -1,6 +1,7 @@
 
 package com.fincore.api.service;
 
+import com.fincore.api.config.SystemActorIdentity;
 import com.fincore.api.dto.LoanCalculationResult;
 
 import com.fincore.api.entity.LoanApplication;
@@ -1261,5 +1262,43 @@ class LoanOfferExpirationTests {
         assertNotNull(count);
 
         return count;
+    }
+
+    @Test
+    void automaticExpirationRecordsSystemActor() {
+        UUID offerId = createOverdueOffer();
+        OfferSnapshot original = readSnapshot(offerId);
+
+        LoanOffer expired = offerService.expireAutomatically(offerId);
+
+        assertEquals("EXPIRED", expired.getStatus());
+        assertEquals(original.contract(), readSnapshot(offerId).contract());
+        assertEquals(original.schedule(), readSnapshot(offerId).schedule());
+        assertEquals(1L, auditCount(offerId, "EXPIRED"));
+        assertEquals(SystemActorIdentity.ID, expirationAuditActor(offerId));
+    }
+
+    @Test
+    void automaticExpirationCannotExpireFutureOffer() {
+        UUID offerId = createValidIssuedOffer();
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> offerService.expireAutomatically(offerId));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals("ISSUED", readStatus(offerId));
+        assertEquals(0L, auditCount(offerId, "EXPIRED"));
+    }
+
+    @Test
+    void systemActorCannotUseManualExpiration() {
+        UUID offerId = createOverdueOffer();
+
+        assertRejectedExpiration(
+                SystemActorIdentity.ID,
+                offerId,
+                HttpStatus.FORBIDDEN,
+                "Active operations or admin account required");
     }
 }
