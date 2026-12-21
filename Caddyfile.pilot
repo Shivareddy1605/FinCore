@@ -1,0 +1,21 @@
+{$PUBLIC_ORIGIN} {
+    header {
+        Cache-Control "no-store"
+        X-Content-Type-Options nosniff
+        Strict-Transport-Security "max-age=86400"
+        -Server
+    }
+    request_body {
+        max_size 128KB
+    }
+    handle /api/* {
+        reverse_proxy api:8080 {
+            header_up X-FinCore-Client {remote_host}
+            header_up -Cookie
+            header_down -Set-Cookie
+        }
+    }
+    handle {
+        respond 404
+    }
+}

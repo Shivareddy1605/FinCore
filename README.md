@@ -1,4 +1,10 @@
-# FinCore | Mobile preview
+# FinCore | Native Android pilot
+
+[Android setup and hosting](android/README.md) · [APK](downloads/FinCore.apk) · [Verification](VERIFICATION.md)
+
+The native Android client speaks directly to Spring Boot over HTTPS. The optional pilot stack runs PostgreSQL, Spring Boot and Caddy without a frontend web server. The operator must activate the pilot before signup will work. This is a test build with simulated loan servicing.
+
+## Separate web development environment
 
 Full source export based on Shivareddy1605/FinCore at 7f31cb0. This demo uses fictional records. It cannot move money, verify identity, approve real credit or access a bank. Use unique demo passwords and invented contact details. No original accounts, local .env or database backups are bundled.
 ## Quick start on your Windows laptop
@@ -21,10 +27,6 @@ Optional local staff creation in another PowerShell window in this folder while 
     .\Create-Staff.ps1 ADMIN
 
 Register each staff member through both verification steps in a separate account first. Do not create a borrower profile for staff. The script asks for the verified email and a database administrator password. Use separate browser profiles for each role. The node staff commands below only apply to Docker.
-
-## Phone access
-
-[Android preview APK](https://github.com/Shivareddy1605/FinCore/raw/refs/heads/mobile-preview-20261221/downloads/FinCore.apk) opens sign-in and registration in the system browser. Under Server settings, enter your trusted HTTPS origin. This branch does not host a live service. To test on your own Android device with the Windows launcher, connect over USB with Android debugging authorized on your trusted laptop, install Android platform tools, run `adb reverse tcp:3000 tcp:3000`, then select Use USB preview. Stop forwarding with `adb reverse --remove tcp:3000` and turn off USB debugging when finished. Use only synthetic data. For iOS use the hosted site in Safari.
 
 Borrowers have separate Home, Profile, Verify email, Apply, Applications, Offers, My loans and Requests pages. The Requests inbox calculates the next unpaid installment monthly from simulated disbursement in Indian time. It advances when staff record a demo installment. It does not send collection messages, initiate debits or move funds. Email verification does not verify a bank account or identity.
 
@@ -59,7 +61,7 @@ Use a Linux host with Docker Compose v2 supporting --wait, Node 24, persistent s
 
     node launch.mjs start https://demo.example.com
 
-If already initialized, first set PUBLIC_ORIGIN in .env.fincore to the exact HTTPS origin without a trailing slash. Re-run the command. Create staff on that host. Use the HTTPS URL on mobile and desktop. On supported mobile browsers choose Add to Home Screen. Internet access is required. The Android companion opens this same site in the browser. The local launcher binds to loopback only.
+If already initialized, first set PUBLIC_ORIGIN in .env.fincore to the exact HTTPS origin without a trailing slash. Re-run the command. Create staff on that host. Use the HTTPS URL on mobile and desktop. On supported mobile browsers choose Add to Home Screen. Internet access is required. For native Android, use the separate pilot stack described above instead. The local launcher binds to loopback only.
 
 ## Release boundary
 This is a demonstration for synthetic data. Review the HTTPS configuration and restrict access to invited reviewers before wider exposure. Registration is open to anyone who can reach the site. Login limits share the API proxy address. Add edge abuse protection, staff recovery and stronger staff authentication, retention controls, monitoring and tested restores before general access. No live support, KYC service, payment processor, bank settlement or real lending authorization is included.

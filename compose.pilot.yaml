@@ -1,0 +1,55 @@
+name: fincore-pilot
+services:
+  db:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD:?Run pilot.py setup first}
+      APP_PASSWORD: ${DB_PASSWORD:?Run pilot.py setup first}
+      POSTGRES_DB: fincore
+    volumes:
+      - data:/var/lib/postgresql
+      - ./init.sql.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U fincore -d fincore"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/fincore
+      DB_USERNAME: fincore
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Run pilot.py setup first}
+      RESEND_API_KEY: ${RESEND_API_KEY:?Required for pilot}
+      FINCORE_FROM: ${FINCORE_FROM:?Required for pilot}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:?Required for pilot}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:?Required for pilot}
+      TWILIO_FROM: ${TWILIO_FROM:?Required for pilot}
+      SPRING_JPA_OPEN_IN_VIEW: "false"
+      FINCORE_LOANOFFER_EXPIRATION_ENABLED: "true"
+      FINCORE_PRIVATE_PROXY: "true"
+      FINCORE_PILOT_LIMIT: "100"
+      FINCORE_INVITED: ${FINCORE_INVITED:?Invite at least one phone}
+      SERVER_FORWARD_HEADERS_STRATEGY: none
+      SERVER_ERROR_INCLUDE_MESSAGE: never
+      SERVER_ERROR_INCLUDE_STACKTRACE: never
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set an HTTPS origin}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile.pilot:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+volumes:
+  data:
+  certificates:

@@ -31,6 +31,18 @@ public class AuthController {
     private final SecureRandom random=new SecureRandom();
     @Value("${fincore.jwt.secret}") private String secret;
 
+    @Value("${FINCORE_PILOT_LIMIT:0}") private int pilotLimit;
+    @Value("${FINCORE_INVITED:}") private String invited;
+    @Value("${FINCORE_PRIVATE_PROXY:false}") private boolean behindEdge;
+
+    private void checkSeat(boolean finalizing){
+        if(pilotLimit<=0)return;
+        // At READ_COMMITTED count after acquiring the lock so prior commits are visible.
+        if(finalizing)db.execute("SELECT pg_advisory_xact_lock(600310027)");
+        long count=db.queryForObject("SELECT count(*) FROM user_accounts WHERE role='BORROWER'",Long.class);
+        if(count>pilotLimit||(!finalizing&&count==pilotLimit))
+            throw new ResponseStatusException(HttpStatusCode.valueOf(423),"Pilot full");
+    }
     public AuthController(JdbcTemplate db,AuthService auth,UserAccountRepository users,CodeDelivery delivery){
         this.db=db;this.auth=auth;this.users=users;this.delivery=delivery;
     }
@@ -89,13 +101,23 @@ public class AuthController {
     @Transactional
     public Object flow(@Valid @RequestBody Form f,HttpServletRequest req,@AuthenticationPrincipal Jwt jwt){
         String client=req.getRemoteAddr();
+        if(behindEdge){
+            String edge=req.getHeader("X-FinCore-Client");
+            if(edge==null||!edge.matches("[0-9a-fA-F:.]{2,45}"))throw new ResponseStatusException(FORBIDDEN);
+            client=edge;
+        }
         String input=Objects.toString(f.identifier(),"").trim().toLowerCase(Locale.ROOT);
         String pw=Objects.toString(f.password(),"");
         db.update("delete from identity_flow where expires_at<now()");
         db.update("delete from delivery_limit where last_send<now()-interval '2 hours'");
         if(f.action().equals("signup")||f.action().equals("link")){
             String phone=mobile(input);
-            if(f.action().equals("signup"))return next("phone",phone,null,null,null,client);
+            if(!invited.isBlank()&&!Arrays.asList(invited.split(",")).contains(phone.substring(3)))
+                throw new ResponseStatusException(FORBIDDEN);
+            if(f.action().equals("signup")){
+                checkSeat(false);
+                return next("phone",phone,null,null,null,client);
+            }
             if(jwt==null)throw new ResponseStatusException(UNAUTHORIZED);
             UUID owner=UUID.fromString(jwt.getSubject());
             return next("link",phone,null,owner,((Number)jwt.getClaim("ver")).intValue(),client);
@@ -140,6 +162,7 @@ public class AuthController {
             case "password":
                 if(!"create".equals(f.action())||pw.isBlank()||pw.length()<10||pw.getBytes(StandardCharsets.UTF_8).length>72)throw new ResponseStatusException(BAD_REQUEST);
                 UUID id=auth.register(new RegisterRequest(s.email,pw));
+                checkSeat(true);
                 db.update("update user_accounts set verified_mobile=? where id=?",s.mobile,id);
                 db.update("insert into account_preferences(user_id,verified_at) values(?,now())",id);
                 return Map.of("stage","created");
