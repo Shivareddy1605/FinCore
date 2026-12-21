@@ -34,17 +34,10 @@ if(mode==='start'){
 }else if(mode==='staff'){
   const role=process.argv[3];
   if(!['ADMIN','OPERATIONS'].includes(role))throw Error('Use node launch.mjs staff ADMIN or OPERATIONS');
-  const email=role.toLowerCase()+'-'+randomBytes(8).toString('hex')+'@example.com';
-  const password=randomBytes(20).toString('hex');
-  const id=run(['exec','-T','web','node','--input-type=module','-'],`
-    const r=await fetch('http://api:8080/api/auth/register',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify({email,password})})});
-    if(r.status!==201)throw Error('Registration failed '+r.status);
-    console.log((await r.json()).id);
-  `).trim();
-  if(!/^[0-9a-f-]{36}$/i.test(id)) throw Error('Missing account identifier');
+  const email=(process.argv[4]||'').trim().toLowerCase();
+  if(!/^[a-z0-9._+-]+@[a-z0-9.-]+$/.test(email)) throw Error('Provide the verified email of a new staff-only account after the role');
   const result=run(['exec','-T','db','psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-d','fincore','-Atq'],
-    `UPDATE user_accounts SET role='${role}' WHERE id='${id}' AND email='${email}' AND role='BORROWER' AND status='ACTIVE' AND customer_id IS NULL RETURNING role;\n`);
+    `UPDATE user_accounts SET role='${role}',token_version=token_version+1 WHERE verified_mobile IS NOT NULL AND EXISTS(SELECT 1 FROM account_preferences WHERE user_id=user_accounts.id AND verified_at IS NOT NULL) AND email='${email}' AND role='BORROWER' AND status='ACTIVE' AND customer_id IS NULL RETURNING role;\n`);
   if(result.trim()!==role)throw Error('Staff provisioning failed');
-  console.log('Save privately. Shown once.\n'+email+'\n'+password);
+  console.log('Sign in again as '+role);
 }else run(mode==='stop'?['down']:mode==='status'?['ps']:['logs','--tail','80']);

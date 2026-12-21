@@ -5,7 +5,7 @@ import {Field,Notice} from './ui';
 import CodeForm from './code-form';
 import {BadgeCheck,Camera,UserRound} from 'lucide-react';
 
-type Info={city:string;occupation:string;photo:string;email:string;verified:boolean};
+type Info={mobile?:string;city:string;occupation:string;photo:string;email:string;verified:boolean};
 export default function ProfileExtra({verify=false}:{verify?:boolean}){
  const [info,set]=useState<Info>(),[error,fail]=useState(''),[saved,ok]=useState(false),[busy,wait]=useState(false);
  useEffect(()=>{let active=true;fetch('/api/borrower/account/profile',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const data=await r.json();if(active)set(data)}).catch(()=>fail('Unable to load your profile. Sign in again.'));return()=>{active=false}},[]);
@@ -26,6 +26,7 @@ export default function ProfileExtra({verify=false}:{verify?:boolean}){
  return <section className="card stack"><div className="pair">
  <span className="avatar" style={{backgroundImage:info.photo?'url('+info.photo+')':undefined}}>{!info.photo&&<UserRound/>}</span>
  <div><b>{info.email}</b><Link className="accent" href="/dashboard/verify"><BadgeCheck size={16}/>{info.verified?'Verified':'Verify email'}</Link></div></div>
+ {info.mobile?<p>Verified sign-in number · {info.mobile}</p>:<Link className="accent" href="/dashboard/mobile">Add mobile sign-in</Link>}
  <label className="pair"><Camera size={18}/>Profile picture<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>resize(e.target.files?.[0])}/></label>
  {info.photo&&<button onClick={()=>edit({photo:''})}>Remove photo</button>}
  <Field label="City" maxLength={80} value={info.city} onChange={e=>edit({city:e.target.value})}/>

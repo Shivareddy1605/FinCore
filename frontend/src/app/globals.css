@@ -73,3 +73,10 @@ table{font-variant-numeric:tabular-nums}.loading{padding:12vh 8%}.tiles{display:
 .field-frame input{flex:1 1 0%;width:0}
 .balance .calendar{color:#fff;background:#ffffff18;border:1px solid #ffffff66;font-size:13px}
 .theme-switch button{min-width:34px;min-height:42px}
+.gate h1{font-size:clamp(26px,5vw,34px);line-height:1.16;letter-spacing:-.04em}
+.gate progress{width:100%;height:6px;accent-color:#048173}
+.gate input[autocomplete=one-time-code]{letter-spacing:.38em;font-size:22px;font-variant-numeric:tabular-nums}
+.gate button.action,.gate a.action{width:100%;justify-content:center;color:white;min-height:50px}
+.gate button:not(.action){color:var(--red);font-size:13px;min-height:36px}
+.gate button:disabled{opacity:.62}
+.gate .pair{justify-content:flex-start}

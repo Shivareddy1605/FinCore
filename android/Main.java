@@ -39,50 +39,41 @@ public class Main extends Activity {
     body.setPadding(px(22),px(34),px(22),px(48));page.setBackgroundColor(0xfff3f6f7);
     page.addView(body);setContentView(page);line("FinCore",24,green);
   }
+  String saved(){return getPreferences(0).getString("origin","");}
   void home(){
-    reset();line("Plan your loan",31,ink);
-    line("Offline estimate in rupees. No fees or transfers.",15,ink);
-    final EditText amount=field("Loan amount (₹)","20000",8194);
-    final EditText rate=field("Annual rate (%)","10.5",8194);
-    final EditText months=field("Months","12",InputType.TYPE_CLASS_NUMBER);
-    button("Calculate installment",v->{
-      try{
-        double a=Double.parseDouble(amount.getText().toString()),r=Double.parseDouble(rate.getText().toString());
-        int n=Integer.parseInt(months.getText().toString());
-        if(!(a>=1&&a<=1e10&&r>=0&&r<=100&&n>=1&&n<=120))throw new IllegalArgumentException();
-        schedule(a,r/1200,n);
-      }catch(Exception e){Toast.makeText(this,"Check the amount, 0–100% rate and 1–120 months.",Toast.LENGTH_LONG).show();}
-    },green);
-    button("Open my FinCore account",v->connect(),ink);
-    line("Your lender workspace opens in your browser. Check the address before signing in.",13,ink);
+    reset();
+    line("Welcome",32,ink);
+    line("Sign in with your email or verified mobile number. We'll send a code to the contact you choose.",16,ink);
+    button("Sign in",v->open("/login"),green);
+    button("Create account",v->open("/register"),ink);
+    button("Forgot password?",v->open("/recover"),green);
+    line("Never share your password or a one-time code.",14,ink);
+    line(saved().isEmpty()?"Connect your FinCore server to continue.":"Opens in your browser at "+saved(),14,ink);
+    button("Server settings",v->connect(""),ink);
   }
-  String rs(double n){return String.format(Locale.US,"₹%,.2f",n);}
-  void schedule(double a,double r,int n){
-    reset();double emi=r==0?a/n:a*r/-Math.expm1(-n*Math.log1p(r));
-    line("Monthly estimate",15,ink);line(rs(emi),32,green);
-    line("Total "+rs(emi*n)+"  •  Interest "+rs(emi*n-a),16,ink);
-    button("Change numbers",v->home(),green);
-    button("Open workspace",v->connect(),ink);
-    line("Installment breakdown",21,ink);
-    for(int i=1;i<=n;i++){
-      double interest=a*r,principal=emi-interest;a=Math.max(0,a-principal);
-      line("Month "+i+"   ·   Balance "+rs(a),16,green);
-      line("Principal "+rs(principal)+"   Interest "+rs(interest),13,ink);
-    }
+  void open(String path){
+    if(saved().isEmpty()){connect(path);return;}
+    try{
+      startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(saved()+path)).addCategory(Intent.CATEGORY_BROWSABLE));
+    }catch(Exception ex){Toast.makeText(this,"Install a web browser to continue.",Toast.LENGTH_LONG).show();}
   }
-  void connect(){
-    reset();line("Connect workspace",28,ink);
-    line("Use only the HTTPS origin of your own deployment. Check the domain before entering any details.",15,ink);
-    final EditText origin=field("Site address",getPreferences(0).getString("origin","https://"),17);
-    button("Continue in browser",v->{
+  void connect(String path){
+    reset();line("Connect FinCore",26,ink);
+    line("Use only your own trusted HTTPS server. Your password and codes stay in the browser.",15,ink);
+    final EditText origin=field("Server address",saved().isEmpty()?"https://":saved(),17);
+    button("Continue",v->{
       try{
         URI u=new URI(origin.getText().toString().trim());
-        if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!u.getPath().matches("/?"))throw new IllegalArgumentException();
-        String site="https://"+u.getRawAuthority();
-        startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(site+"/login")).addCategory(Intent.CATEGORY_BROWSABLE));
-        getPreferences(0).edit().putString("origin",site).apply();
-      }catch(Exception ex){origin.setError("Use https:// followed by your domain only");}
+        if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!u.getPath().matches("/?")||u.getPort()>65535)throw new Exception();
+        select("https://"+u.getRawAuthority(),path);
+      }catch(Exception ex){origin.setError("Enter your HTTPS domain without a path");}
     },green);
-    button("Back to planner",v->home(),ink);
+    line("Developer preview only. Use USB after forwarding port 3000 from your own computer.",14,ink);
+    button("Use USB preview",v->select("http://localhost:3000",path),ink);
+    button("Back",v->home(),ink);
+  }
+  void select(String site,String path){
+    getPreferences(0).edit().putString("origin",site).apply();
+    home();if(!path.isEmpty())open(path);
   }
 }

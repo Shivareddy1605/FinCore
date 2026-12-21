@@ -73,7 +73,9 @@ public class AuthService {
                 .getId();
     }
 
-    public LoginResponse login(LoginRequest request) {
+    public LoginResponse login(LoginRequest request) { return issue(checkPassword(request)); }
+
+    private UserAccount checkPassword(LoginRequest request) {
 
         String email = request.email()
                 .trim()
@@ -120,6 +122,11 @@ public class AuthService {
 
             loginRateLimiter.clearFailures(email);
 
+            return user;
+        });
+    }
+
+    public LoginResponse issue(UserAccount user) {
             String accessToken =
                     jwtService.generateToken(user);
 
@@ -129,10 +136,13 @@ public class AuthService {
                     user.getRole(),
                     "Login successful",
                     accessToken);
-        });
     }
 
-    public LoginResponse login(
+    public LoginResponse login(LoginRequest request, String clientAddress) {
+        return issue(checkPassword(request,clientAddress));
+    }
+
+    public UserAccount checkPassword(
             LoginRequest request,
             String clientAddress) {
 
@@ -150,7 +160,7 @@ public class AuthService {
 
                     try {
 
-                        return login(request);
+                        return checkPassword(request);
 
                     } catch (ResponseStatusException exception) {
 

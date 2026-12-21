@@ -33,7 +33,7 @@ public class SecurityConfig {
 
                                 .csrf(csrf -> csrf
                                                 .ignoringRequestMatchers(
-                                                                "/api/auth/code", "/api/auth/reset", "/api/auth/register",
+                                                                "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login",
 
                                                                 "/api/account/profile", "/api/account/verify",
@@ -73,7 +73,7 @@ public class SecurityConfig {
 
                                                 .requestMatchers(
                                                                 HttpMethod.POST,
-                                                                "/api/auth/code", "/api/auth/reset", "/api/auth/register",
+                                                                "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login")
                                                 .permitAll()
 

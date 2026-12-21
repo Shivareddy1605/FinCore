@@ -28,7 +28,7 @@ public class AccountController {
     @GetMapping("/profile")
     public Map<String,Object> profile(@AuthenticationPrincipal Jwt jwt){
         return db.queryForMap("""
-                SELECT u.email, coalesce(p.city,'') AS city, coalesce(p.occupation,'') AS occupation,
+                SELECT u.email, u.verified_mobile AS mobile, coalesce(p.city,'') AS city, coalesce(p.occupation,'') AS occupation,
                        coalesce(p.photo,'') AS photo, p.verified_at is not null AS verified
                 FROM user_accounts u LEFT JOIN account_preferences p ON p.user_id=u.id WHERE u.id=?
                 """,active(jwt));

@@ -1,55 +1,57 @@
-// Use only in a disposable local Compose environment. Creates synthetic records.
-import {execFileSync} from 'node:child_process';
+// Run only against an isolated preview and its private local code mailbox.
 import assert from 'node:assert/strict';
 import {randomBytes,randomInt} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-process.chdir(fileURLToPath(new URL('.',import.meta.url)));
-const origin='http://localhost:3000';
-assert.ok(readFileSync('.env.fincore','utf8').split(/\r?\n/).includes('PUBLIC_ORIGIN='+origin));
-function staff(role){
-  const lines=execFileSync(process.execPath,['launch.mjs','staff',role],{encoding:'utf8'}).trim().split(/\r?\n/);
-  return {email:lines.at(-2),password:lines.at(-1)};
+import {join} from 'node:path';
+const dir=process.env.FINCORE_LOCAL_MAILBOX;
+assert.ok(dir,'Set FINCORE_LOCAL_MAILBOX to the private preview directory');
+const origin=process.env.TEST_ORIGIN||'http://localhost:3000';
+assert.ok(['http://localhost:3000','http://127.0.0.1:3000'].includes(origin));
+const email=randomBytes(10).toString('hex')+'@example.com', phone='9'+randomInt(100000000,999999999),password=randomBytes(20).toString('hex');
+async function post(fields,status=200,session=false){
+ const r=await fetch(origin+'/api/auth/flow',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(fields)});
+ const body=await r.json();
+ assert.equal(r.status,status,fields.action+' '+r.status+' '+body.message);
+ assert.equal(r.headers.has('set-cookie'),session);
+ assert.equal(body.accessToken,undefined);
+ return body;
 }
-function session(){
-  let cookie='';
-  return async function send(path,body,expected){
-    const response=await fetch('http://127.0.0.1:3000/api/'+path,{
-      method:body?'POST':'GET',headers:{origin,cookie,'content-type':'application/json'},
-      body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)
-    });
-    assert.ok(expected?response.status===expected:response.ok,path+' '+response.status);
-    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
-    return response.json();
-  };
+const code=s=>readFileSync(join(dir,s.flow+'-'+s.stage+'.txt'),'utf8').match(/code is (\d{6})\./)[1];
+const verify=s=>({action:'verify',flow:s.flow,code:code(s)});
+await post({action:'signup',identifier:'12345'},400);
+const a=await post({action:'signup',identifier:phone});
+assert.equal(a.stage,'phone');
+await post({action:'email',email,flow:a.flow},400);
+await post({...verify(a),code:code(a)==='000000'?'111111':'000000'},400);
+await post({action:'resend',flow:a.flow},429);
+const b=await post(verify(a));
+assert.equal(b.stage,'address');
+await post(verify(a),410);
+const c=await post({action:'email',email,flow:b.flow});
+assert.equal(c.channel,'email');
+await post({action:'create',password,flow:c.flow},400);
+const d=await post(verify(c));
+assert.equal(d.stage,'password');
+const create={action:'create',password,flow:d.flow};
+assert.equal((await post(create)).stage,'created');
+await post(create,410);
+await post({action:'login',identifier:email,password:'incorrect'},401);
+for(const identifier of [email,phone]){
+ const login=await post({action:'login',identifier,password});
+ assert.equal(login.channel,identifier===email?'email':'SMS');
+ assert.equal(login.destination,undefined);
+ const message=readFileSync(join(dir,login.flow+'-login.txt'),'utf8');
+ assert.ok(message.startsWith((identifier===email?email:'+91'+phone)+'\n'));
+ assert.equal((await post(verify(login),200,true)).destination,'/dashboard');
+ await post(verify(login),410);
 }
-const borrower=session(),ops=session(),admin=session();
-const account={email:randomBytes(10).toString('hex')+'@example.com',password:randomBytes(20).toString('hex')};
-await borrower('auth/register',account,201);
-assert.equal((await borrower('auth/login',account)).destination,'/dashboard');
-assert.equal((await ops('auth/login',staff('OPERATIONS'))).destination,'/operations');
-assert.equal((await admin('auth/login',staff('ADMIN'))).destination,'/admin');
-await borrower('staff/loan-applications',null,403);
-await borrower('borrower/customers',{fullName:'Sample Borrower',email:account.email,phoneNumber:'9'+randomInt(100000000,1000000000)});
-const app=await borrower('borrower/loan-applications',{requestedAmount:20000,requestedTenureMonths:12,purpose:'Home office'});
-const path='loan-applications/'+app.id+'/';
-await borrower('borrower/'+path+'submit',{});
-await ops('staff/'+path+'start-review',{});
-await ops('staff/'+path+'decision',{decision:'APPROVED',reason:'Sample record'});
-const offer=await ops('staff/'+path+'offers',{principalAmount:20000,annualInterestRate:10.5,tenureMonths:12});
-await ops('staff/loan-offers/'+offer.id+'/issue',{});
-await borrower('borrower/loan-offers/'+offer.id+'/schedule');
-await borrower('borrower/loan-offers/'+offer.id+'/accept',{});
-const ledger='servicing/staff/'+app.id+'/'+offer.id+'/';
-await ops(ledger+'disburse',{});
-await Promise.all(Array.from({length:5},()=>ops(ledger+'installments/1',{})));
-const state=await borrower('servicing/borrower/'+offer.id);
-assert.equal(state.installments.filter(i=>i.demoPaymentRecordedAt).length,1);
-console.log('Three roles, application, offer and simulated servicing passed.');
-const incoming=await borrower('borrower/account/requests');
-assert.equal(incoming[0].application_id,app.id);
-assert.equal(incoming[0].installment_number,2);
-assert.equal((await borrower('borrower/account/profile')).email,account.email);
-for(let i=2;i<=12;i++) await ops(ledger+'installments/'+i,{});
-assert.deepEqual(await borrower('borrower/account/requests'),[]);
-console.log('Profile, automatic installment advance and closure passed.');
+const blocked=await post({action:'signup',identifier:'8'+phone.slice(1)});
+for(let i=0;i<5;i++)await post({...verify(blocked),code:code(blocked)==='000000'?'111111':'000000'},400);
+await post(verify(blocked),410);
+for(const op of ['login','register']){
+ const r=await fetch(origin+'/api/auth/'+op,{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+ assert.equal(r.status,410);
+ const api=await fetch('http://127.0.0.1:8080/api/auth/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+ assert.ok(!api.ok);
+}
+console.log('PASS signup order, wrong code, cooldown, attempt limit, replay, email and phone sign-in, removed password-only routes');

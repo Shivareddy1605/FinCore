@@ -1,4 +1,5 @@
 'use client';
+import Auth from './auth';
 import {useEffect,useState,useRef,type FormEvent} from 'react';
 import Link from 'next/link';
 import {Tags,Wallet,Inbox,Calculator,ArrowUpRight,FileText,UserRound} from 'lucide-react';
@@ -49,6 +50,7 @@ export default function Borrower({view}:{view:string}){
  {!loaded?<p>Loading…</p>:!apps.length?<p>No applications yet.</p>:apps.slice(0,2).map(a=><Link className="spread item" key={a.id} href={a.status==='APPROVED'?'/dashboard/offers':'/dashboard/applications'}><span>{a.purpose}<small>{money(a.requestedAmount)} · {a.requestedTenureMonths} months</small></span><b>{a.status.replaceAll('_',' ')}</b></Link>)}
  </>}
  {view==='profile'&&<><h1>Profile</h1> <div id="profile"><Card><h2>Contact details</h2><p>{profile?'Update your contact details.':'Create your profile using the email registered with your account.'}</p>{!profileKnown?<p>Profile information is not available. Refresh account data.</p>:<form onSubmit={saveProfile} style={{display:'grid',gap:14,width:'100%'}}><Field label="Full name" required maxLength={100} value={name} onChange={e=>setName(e.target.value)}/><Field label="Account email" type="email" required maxLength={255} readOnly={!!profile} value={email} onChange={e=>setEmail(e.target.value)}/><Field label="Mobile number" type="tel" required pattern="[6-9][0-9]{9}" maxLength={10} value={phone} onChange={e=>setPhone(e.target.value)}/><button className="action" disabled={busy||expired}>{profile?'Update profile':'Create profile'}</button></form>}</Card></div><ProfileExtra/><Link href="/recover" className="accent">Reset password</Link></>}
+ {view==='mobile'&&<Card><Auth link/></Card>}
  {view==='verify'&&<ProfileExtra verify/>}
  {view==='loans'&& (loaded?<MyLoans applications={apps}/>:<p>Loading loans…</p>)}
  {view==='offers'&& <LoanOffers applications={apps} available={loaded}/>}

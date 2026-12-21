@@ -17,7 +17,7 @@ try {
 } finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
 $env:FINCORE_API_URL='http://127.0.0.1:8080'
 $env:FINCORE_APP_ORIGIN='http://localhost:3000'
-foreach ($name in 'JWT_SECRET','DB_PASSWORD','SPRING_DATASOURCE_PASSWORD','SPRING_FLYWAY_PASSWORD','RESEND_API_KEY') {
+foreach ($name in 'JWT_SECRET','DB_PASSWORD','SPRING_DATASOURCE_PASSWORD','SPRING_FLYWAY_PASSWORD','RESEND_API_KEY','TWILIO_AUTH_TOKEN') {
  [Environment]::SetEnvironmentVariable($name,$null,'Process')
 }
 Start-Process powershell.exe -WorkingDirectory "$PSScriptRoot\frontend" -ArgumentList '-NoExit','-Command','npm.cmd ci --no-fund --no-audit; if ($LASTEXITCODE -eq 0) { npm.cmd run dev -- --hostname 127.0.0.1 }'
