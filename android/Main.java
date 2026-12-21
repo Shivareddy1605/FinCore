@@ -219,7 +219,7 @@ public final class Main extends Activity {
  }
  void mobile(boolean link){
    page(link?"Add mobile sign-in":"Your mobile number",link?this::profile:this::login);
-   note("Use your own Indian number. A code confirms access to the phone only. Never share a bank OTP.");
+   note("Enter your mobile number to receive an OTP.");
    EditText number=field("Mobile number   +91",PHONE,"");
    action("Send SMS code",()->{
     if(!val(number).matches("[6-9][0-9]{9}")){error("Enter a valid 10-digit mobile number.");return;}
@@ -249,6 +249,9 @@ public final class Main extends Activity {
       page("Enter your code",token.isEmpty()?this::login:this::profile);
       note("Check "+r.s("channel")+" for "+contact+". The code expires in five minutes.");
       EditText code=field("Six-digit code",NUM,"");
+      code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+      code.requestFocus();
+      code.post(()->{if(code.hasFocus())((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(code,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);});
       action("Verify code",()->{
        if(!val(code).matches("[0-9]{6}")){error("Enter all six digits.");return;}
        String digits=val(code);code.setText("");

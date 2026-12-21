@@ -19,6 +19,53 @@ public class CodeDelivery {
     @Value("${TWILIO_AUTH_TOKEN:}") private String token;
     @Value("${TWILIO_FROM:}") private String sender;
 
+    @Value("${TWILIO_VERIFY_SERVICE_SID:}") private String verifyService;
+
+    public boolean useVerify(){ return !local() && !verifyService.isBlank(); }
+
+    RestClient client(){
+        var factory=new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(8000);
+        return RestClient.builder().requestFactory(factory).build();
+    }
+
+    private Map<?,?> verifyRequest(String path,String phone,String code){
+        if(!useVerify() || !verifyService.matches("VA[0-9a-fA-F]{32}") ||
+                !sid.matches("AC[0-9a-fA-F]{32}") || token.isBlank())
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        var params=new LinkedMultiValueMap<String,String>();
+        params.add("To",phone);
+        if(code==null)params.add("Channel","sms");
+        else params.add("Code",code);
+        try {
+            Map<?,?> reply=client().post().uri("https://verify.twilio.com/v2/Services/"+verifyService+"/"+path)
+                .headers(h->h.setBasicAuth(sid,token)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(params).retrieve().body(Map.class);
+            if(reply==null || !phone.equals(reply.get("to")) || !verifyService.equals(reply.get("service_sid"))
+                    || !"sms".equals(reply.get("channel"))) throw new IllegalStateException();
+            return reply;
+        } catch(org.springframework.web.client.RestClientResponseException e){
+            if(e.getStatusCode().value()==429)throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+            if(code!=null && e.getStatusCode().value()==404)throw new ResponseStatusException(HttpStatus.GONE);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        } catch(Exception e){
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    public String startSms(String phone){
+        var reply=verifyRequest("Verifications",phone,null);
+        if(!"pending".equals(reply.get("status")) || !(reply.get("sid") instanceof String id)
+                || !id.matches("VE[0-9a-fA-F]{32}"))throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        return id;
+    }
+
+    public boolean checkSms(String phone,String id,String code){
+        var reply=verifyRequest("VerificationCheck",phone,code);
+        return id.equals(reply.get("sid")) && "approved".equals(reply.get("status"));
+    }
+
     public boolean local(){return !mailbox.isBlank();}
 
     public void send(String destination,String code,boolean sms,String stage,String fileId) {

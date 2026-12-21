@@ -79,16 +79,28 @@ public class AuthController {
         boolean challenge=!stage.equals("address")&&!stage.equals("password");
         boolean sms=phone!=null&&!stage.equals("email");
         String code=challenge?String.format(Locale.ROOT,"%06d",random.nextInt(1000000)):null;
+        String proof=challenge?sign(id+":"+stage+":"+code):null;
         if(challenge){
             String to=sms?phone:email;
             limit("client:"+client,0,120);
-            limit("recipient:"+stage+":"+to,60,6);
-            delivery.send(to,code,sms,stage,id.toString());
+            if(sms && delivery.useVerify()){
+                // Verify may reuse an active token. Keep only one purpose per phone.
+                limit("verify:"+to,60,6);
+                if(Boolean.TRUE.equals(db.queryForObject("""
+                    select exists(select 1 from identity_flow where mobile=? and digest like 'verify:%'
+                        and stage<>? and expires_at>clock_timestamp())
+                    """,Boolean.class,to,stage)))throw new ResponseStatusException(TOO_MANY_REQUESTS);
+                db.update("delete from identity_flow where mobile=? and digest like 'verify:%'",to);
+                proof="verify:"+delivery.startSms(to);
+            } else {
+                limit("recipient:"+stage+":"+to,60,6);
+                delivery.send(to,code,sms,stage,id.toString());
+            }
         }
         db.update("""
             INSERT INTO identity_flow(id,stage,mobile,email,user_id,version,digest,expires_at)
             VALUES(?,?,?,?,?,?,?,clock_timestamp()+interval '5 minutes')
-            """,id,stage,phone,email,owner,version,challenge?sign(id+":"+stage+":"+code):null);
+            """,id,stage,phone,email,owner,version,proof);
         return Map.of("flow",id,"stage",stage,"local",delivery.local(),"channel",sms?"SMS":"email");
     }
     private boolean taken(String phone,String email){
@@ -143,7 +155,11 @@ public class AuthController {
         }
         if(s.digest!=null){
             if(!f.action().equals("verify")||f.code()==null)throw new ResponseStatusException(BAD_REQUEST);
-            if(!MessageDigest.isEqual(s.digest.getBytes(StandardCharsets.US_ASCII),sign(s.id+":"+s.stage+":"+f.code()).getBytes(StandardCharsets.US_ASCII))){
+            boolean accepted=s.digest.startsWith("verify:")
+                    ? s.mobile!=null && delivery.checkSms(s.mobile,s.digest.substring(7),f.code())
+                    : MessageDigest.isEqual(s.digest.getBytes(StandardCharsets.US_ASCII),
+                            sign(s.id+":"+s.stage+":"+f.code()).getBytes(StandardCharsets.US_ASCII));
+            if(!accepted){
                 db.update("update identity_flow set tries=tries+1 where id=?",s.id);
                 return ResponseEntity.badRequest().build();
             }
