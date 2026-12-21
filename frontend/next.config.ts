@@ -2,7 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  allowedDevOrigins: ["192.168.31.146"],
+  output: "standalone",
+  poweredByHeader: false,
+  allowedDevOrigins: (process.env.FINCORE_DEV_ORIGINS || "").split(",").filter(Boolean).map(o => new URL(o.trim()).hostname),
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

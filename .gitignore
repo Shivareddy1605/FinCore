@@ -16,3 +16,11 @@ dist/
 *.log
 
 customer_duplicates_backup_*.csv
+
+# Local release and signing data
+*.p12
+*.jks
+*.keystore
+*.pass
+*.pem
+*.key

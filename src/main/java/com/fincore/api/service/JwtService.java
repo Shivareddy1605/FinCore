@@ -69,6 +69,7 @@ public class JwtService {
                         )
                 )
                 .claim("role", user.getRole())
+                .claim("ver",user.getTokenVersion())
                 .build();
 
         JwsHeader header =

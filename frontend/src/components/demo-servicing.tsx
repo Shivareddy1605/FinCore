@@ -30,6 +30,25 @@ const labels: Record<Summary['status'], string> = {
   DEMO_REPAID: 'Demo repayment complete',
 };
 
+function statement(data: Summary) {
+  const rows = [
+    ['FinCore demo statement','No funds transferred'],
+    ['Offer',data.offerId], ['Generated', new Date().toISOString()],
+    ['Status',data.status], ['Principal INR',data.principalAmount],
+    ['Total INR',data.totalContractualRepayment],['Recorded INR',data.recordedPayments],
+    ['Remaining INR',data.remainingDemoRepayment],
+    ['Installment','Amount INR','Principal INR','Interest INR','Recorded UTC'],
+    ...data.installments.map(i=>[i.installmentNumber,i.amount,i.principal,i.interest,
+      i.demoPaymentRecordedAt ? new Date(i.demoPaymentRecordedAt).toISOString() : 'Unrecorded'])
+  ];
+  const url=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='FinCore-demo-'+data.offerId+'.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
 export default function DemoServicing({
   offerId, applicationId, staff = false,
 }: { offerId: string; applicationId?: string; staff?: boolean }) {
@@ -99,6 +118,8 @@ export default function DemoServicing({
         <div><small>Remaining contractual amount</small><h3>{money(data.remainingDemoRepayment)}</h3></div>
       </div>
       <p>{paid} of {total} installments recorded</p>
+      {next && data.demoDisbursementRecordedAt && <p>Next installment · #{next.installmentNumber} · {money(next.amount)}</p>}
+      <div><button className="action" disabled={busy} onClick={()=>statement(data)}>Download statement (CSV)</button></div>
       <progress value={paid} max={Math.max(total, 1)} aria-label="Demo repayment progress"
         style={{width:'100%',accentColor:'#16a34a'}} />
       {data.demoDisbursementRecordedAt

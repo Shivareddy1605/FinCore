@@ -1,10 +1,11 @@
 'use client';
+import {Layers,ArrowUpRight} from 'lucide-react';
 import Link from 'next/link';
 import {useTheme} from 'next-themes';
 import {usePathname} from 'next/navigation';
 import {useState, type ReactNode, type InputHTMLAttributes} from 'react';
-export function Brand(){return <Link href="/" className="brand" aria-label="FinCore home"><span className="monogram" aria-hidden="true">F<span>C</span></span><span className="wordmark">FINCORE<small>PRECISION FINANCE</small></span></Link>}
-export function Action({href,children}:{href:string;children:ReactNode}){return <Link className="action" href={href}>{children}<span aria-hidden="true">↗</span></Link>}
+export function Brand(){return <Link href="/" className="brand" aria-label="FinCore home"><span className="mark"><Layers size={22}/></span>FinCore</Link>}
+export function Action({href,children}:{href:string;children:ReactNode}){return <Link className="action" href={href}>{children}<ArrowUpRight size={17} aria-hidden="true"/></Link>}
 export function ThemeToggle(){const {setTheme}=useTheme();return <div className="theme-switch" aria-label="Colour theme"><button onClick={()=>setTheme('light')} aria-label="Light theme">☀</button><button onClick={()=>setTheme('dark')} aria-label="Dark theme">☾</button></div>}
 const links=[['Home','/'],['Loans','/loans'],['FutureLab','/futurelab'],['About','/about'],['Support','/support']];
 export function Header(){const path=usePathname();const [open,setOpen]=useState(false);return <header className="header"><div className="header-top"><Brand/><div className="header-actions"><ThemeToggle/><Action href="/login">Sign in</Action></div></div><button className="mobile-menu" aria-controls="public-navigation" onClick={()=>setOpen(!open)} aria-expanded={open}>Menu {open?'−':'+'}</button><nav id="public-navigation" className={`deck ${open?'open':''}`} aria-label="Main navigation">{links.map(([label,href])=><Link key={href} href={href} onClick={()=>setOpen(false)} aria-current={path===href?'page':undefined}>{label}</Link>)}</nav></header>}

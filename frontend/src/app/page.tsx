@@ -1,2 +1,11 @@
-import {Action,Card,PublicShell} from '@/components/ui';
-export default function Home(){return <PublicShell><section className="hero rise"><div className="contours" aria-hidden="true"/><div className="hero-inner"><p className="eyebrow">FINCORE / PRECISION FINANCE</p><h1>Lending for<br/>what’s next.</h1><p className="lead">A clearer approach to borrowing. Explore your options, understand the numbers and plan your next chapter with confidence.</p><div className="actions"><Action href="/loans">Explore loans</Action><Action href="/futurelab">Explore FutureLab</Action></div></div></section><section className="benefits"><div><span>01</span><h2>Flexible options</h2><p>Explore financing around your goals.</p></div><div><span>02</span><h2>Transparent terms</h2><p>Understand the cost before deciding.</p></div><div><span>03</span><h2>Informed decisions</h2><p>Simulate your financial possibilities.</p></div></section><section className="section rise"><p className="eyebrow">LOOK AHEAD</p><h2 className="editorial">Clarity for your future.</h2><div className="cards"><Card><h3>Loan calculator</h3><p>Estimate monthly repayments and total interest.</p><Action href="/calculator">Calculate EMI</Action></Card><Card><h3>FutureLab</h3><p>Explore how changes to your budget could affect affordability.</p><Action href="/futurelab">Start exploring</Action></Card></div></section></PublicShell>}
+import {Action,PublicShell} from '@/components/ui';
+import Calculator from '@/components/calculator';
+export default function Home(){
+ return <PublicShell><section className="entry rise">
+ <div className="intro"><p className="eyebrow">FINCORE / LOAN PLANNER</p>
+ <h1>What fits your monthly budget?</h1>
+ <p>Choose an amount and a term to see the installment and total interest before you apply.</p>
+ <div className="actions"><Action href="/register">Create account</Action><Action href="/dashboard">Open workspace</Action></div>
+ <small>Practice accounts only. Use fictional details. No real funds move.</small></div>
+ <div className="plan"><Calculator/></div></section></PublicShell>
+}

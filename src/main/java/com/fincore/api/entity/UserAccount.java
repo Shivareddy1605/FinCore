@@ -11,6 +11,10 @@ import org.hibernate.generator.EventType;
 @Table(name = "user_accounts")
 public class UserAccount {
 
+    @Column(name="token_version",updatable=false)
+    private int tokenVersion;
+    public int getTokenVersion(){return tokenVersion;}
+
     @Id
     private UUID id;
 

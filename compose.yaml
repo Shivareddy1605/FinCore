@@ -1,0 +1,60 @@
+name: fincore-demo
+services:
+  db:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD:?Run setup first}
+      APP_PASSWORD: ${DB_PASSWORD:?Run setup first}
+      POSTGRES_DB: fincore
+    volumes:
+      - data:/var/lib/postgresql
+      - ./init.sql.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U fincore -d fincore"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/fincore
+      DB_USERNAME: fincore
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Run setup first}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      FINCORE_FROM: ${FINCORE_FROM:-}
+      SPRING_JPA_OPEN_IN_VIEW: "false"
+      FINCORE_LOANOFFER_EXPIRATION_ENABLED: "true"
+  web:
+    build: frontend
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      FINCORE_API_URL: http://api:8080
+      FINCORE_APP_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD","node","-e","Promise.all(['http://127.0.0.1:3000/login','http://api:8080/api/health'].map(async u=>{if(!(await fetch(u)).ok)process.exit(1)})).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 6s
+      retries: 20
+  edge:
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [web]
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+volumes:
+  data:
+  certificates:

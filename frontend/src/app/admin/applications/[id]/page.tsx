@@ -12,7 +12,7 @@ async function ApplicationContent({ params }: Props) {
 
   return (
     <>
-      <Link href="/admin#queue" className="action">
+      <Link href="/admin/queue" className="action">
         ← Back to Application Queue
       </Link>
 

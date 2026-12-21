@@ -109,7 +109,7 @@ export default function Operations({
   const pathname = usePathname();
 
   const detailMode = applicationId !== undefined;
-  const adminQueue = pathname === '/admin' && !detailMode;
+  const adminQueue = !detailMode;
 
   const [status, setStatus] = useState<Status>('SUBMITTED');
   const [page, setPage] = useState(0);
@@ -274,7 +274,7 @@ export default function Operations({
     }
 
     if (adminQueue) {
-      router.push(`/admin/applications/${targetId}`);
+      router.push(`${pathname.startsWith('/admin')?'/admin':'/operations'}/applications/${targetId}`);
       return;
     }
 
@@ -449,7 +449,7 @@ export default function Operations({
                   void perform(run);
                 }}
               >
-                Confirm <span>↗</span>
+                Confirm 
               </button>
 
               <button
@@ -520,7 +520,7 @@ export default function Operations({
                       disabled={disabled}
                       onClick={() => open(a.id)}
                     >
-                      Open application <span>↗</span>
+                      Open application 
                     </button>
                   </div>
                 </article>
@@ -609,7 +609,7 @@ export default function Operations({
                 disabled={disabled}
                 onClick={() => appAction('start-review')}
               >
-                Start review <span>↗</span>
+                Start review 
               </button>
             )}
 
@@ -639,7 +639,7 @@ export default function Operations({
                     disabled={disabled || !reason.trim()}
                     onClick={() => appAction('decision', 'APPROVED')}
                   >
-                    Approve <span>↗</span>
+                    Approve 
                   </button>
 
                   <button
@@ -647,7 +647,7 @@ export default function Operations({
                     disabled={disabled || !reason.trim()}
                     onClick={() => appAction('decision', 'REJECTED')}
                   >
-                    Reject <span>↗</span>
+                    Reject 
                   </button>
                 </div>
               </>
@@ -656,7 +656,7 @@ export default function Operations({
         )}
       </Card>
 
-      <div id="offers">
+      {detailMode && selected?.status==='APPROVED' && <div id="offers">
         <Card>
           <h2>Offer management</h2>
 
@@ -702,7 +702,7 @@ export default function Operations({
                   className="action"
                   disabled={disabled || offers === null}
                 >
-                  Create draft offer <span>↗</span>
+                  Create draft offer 
                 </button>
               </form>
 
@@ -757,7 +757,7 @@ export default function Operations({
                           disabled={disabled}
                           onClick={() => offerAction(o, 'issue')}
                         >
-                          Issue offer <span>↗</span>
+                          Issue offer 
                         </button>
                       )}
 
@@ -795,7 +795,7 @@ export default function Operations({
             </>
           )}
         </Card>
-      </div>
+      </div>}
     </>
   );
 }

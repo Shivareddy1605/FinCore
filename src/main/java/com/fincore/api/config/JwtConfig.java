@@ -29,6 +29,9 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 @Configuration
 public class JwtConfig {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate database;
+
 
     @Bean
     public SecretKey jwtSecretKey(
@@ -121,6 +124,12 @@ public class JwtConfig {
                         );
                     }
 
+                    Object version=token.getClaims().getOrDefault("ver",0);
+                    if (!(version instanceof Number n) || Boolean.TRUE.equals(database.queryForObject(
+                            "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE id=? AND token_version<>?)",
+                            Boolean.class, subject, n.longValue()))) {
+                        return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
+                    }
                     return OAuth2TokenValidatorResult.success();
                 };
 

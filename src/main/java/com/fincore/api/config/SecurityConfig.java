@@ -33,10 +33,11 @@ public class SecurityConfig {
 
                                 .csrf(csrf -> csrf
                                                 .ignoringRequestMatchers(
-                                                                "/api/auth/register",
+                                                                "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login",
 
-                                                                // Existing borrower endpoints.
+                                                                "/api/account/profile", "/api/account/verify",
+                                // Existing borrower endpoints.
                                                                 "/api/loan-applications",
                                                                 "/api/loan-applications/**",
 
@@ -72,7 +73,7 @@ public class SecurityConfig {
 
                                                 .requestMatchers(
                                                                 HttpMethod.POST,
-                                                                "/api/auth/register",
+                                                                "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login")
                                                 .permitAll()
 
