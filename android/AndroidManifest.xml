@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.fincore.mobile" android:versionCode="5" android:versionName="2.2-native">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.fincore.mobile" android:versionCode="6" android:versionName="2.3-native">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <application android:theme="@android:style/Theme.Holo.Light.NoActionBar" android:label="FinCore" android:allowBackup="false" android:icon="@drawable/mark">

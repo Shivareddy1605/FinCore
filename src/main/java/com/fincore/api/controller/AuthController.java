@@ -35,6 +35,17 @@ public class AuthController {
     @Value("${FINCORE_INVITED:}") private String invited;
     @Value("${FINCORE_PRIVATE_PROXY:false}") private boolean behindEdge;
 
+    @Value("${FINCORE_REGISTRATION:legacy}") private String registration;
+
+    private boolean permitted(String phone) {
+        return switch (registration.strip().toLowerCase(Locale.ROOT)) {
+            case "open" -> true;
+            case "legacy", "invite" -> (registration.equalsIgnoreCase("legacy") && invited.isBlank())
+                || Arrays.stream(invited.split(",")).map(String::strip).anyMatch(phone.substring(3)::equals);
+            default -> false;
+        };
+    }
+
     private void checkSeat(boolean finalizing){
         if(pilotLimit<=0)return;
         // At READ_COMMITTED count after acquiring the lock so prior commits are visible.
@@ -121,10 +132,10 @@ public class AuthController {
         String input=Objects.toString(f.identifier(),"").trim().toLowerCase(Locale.ROOT);
         String pw=Objects.toString(f.password(),"");
         db.update("delete from identity_flow where expires_at<now()");
-        db.update("delete from delivery_limit where last_send<now()-interval '2 hours'");
+        db.update("delete from delivery_limit where bucket not like 'daily:%' and last_send<now()-interval '2 hours'");
         if(f.action().equals("signup")||f.action().equals("link")){
             String phone=mobile(input);
-            if(!invited.isBlank()&&!Arrays.asList(invited.split(",")).contains(phone.substring(3)))
+            if(!permitted(phone))
                 throw new ResponseStatusException(FORBIDDEN);
             if(f.action().equals("signup")){
                 checkSeat(false);
@@ -142,6 +153,7 @@ public class AuthController {
             var u=auth.checkPassword(new LoginRequest(email,pw),client);
             return next("login",phone,email,u.getId(),u.getTokenVersion(),client);
         }
+        if(f.flow()==null)throw new ResponseStatusException(BAD_REQUEST);
         var states=db.query("""
             select * from identity_flow where id=? and expires_at>clock_timestamp() and tries<5 for update
             """,(r,i)->new State(r.getObject("id",UUID.class),r.getString("stage"),r.getString("mobile"),
@@ -176,11 +188,12 @@ public class AuthController {
                 if(taken(s.mobile,s.email))return ResponseEntity.status(CONFLICT).build();
                 return next("password",s.mobile,s.email,null,null,client);
             case "password":
-                if(!"create".equals(f.action())||pw.isBlank()||pw.length()<10||pw.getBytes(StandardCharsets.UTF_8).length>72)throw new ResponseStatusException(BAD_REQUEST);
+                if(!Set.of("create","createSession").contains(f.action())||pw.isBlank()||pw.length()<10||pw.getBytes(StandardCharsets.UTF_8).length>72)throw new ResponseStatusException(BAD_REQUEST);
                 UUID id=auth.register(new RegisterRequest(s.email,pw));
                 checkSeat(true);
                 db.update("update user_accounts set verified_mobile=? where id=?",s.mobile,id);
                 db.update("insert into account_preferences(user_id,verified_at) values(?,now())",id);
+                if("createSession".equals(f.action()))return auth.issue(users.findById(id).orElseThrow());
                 return Map.of("stage","created");
             case "link":
                 int changed=db.update("update user_accounts set verified_mobile=? where id=? and token_version=? and status='ACTIVE' and verified_mobile is null",s.mobile,s.owner,s.version);

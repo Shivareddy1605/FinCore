@@ -21,6 +21,14 @@ public class CodeDelivery {
 
     @Value("${TWILIO_VERIFY_SERVICE_SID:}") private String verifyService;
 
+    @Value("${BREVO_API_KEY:}") private String brevoKey = "";
+    @Value("${RENDER:false}") private boolean hosted;
+    @org.springframework.beans.factory.annotation.Autowired private DeliveryBudget budget;
+
+    public boolean emailReady(){
+        return local() || (!from.isBlank() && (!brevoKey.isBlank() || !emailKey.isBlank()));
+    }
+
     public boolean useVerify(){ return !local() && !verifyService.isBlank(); }
 
     RestClient client(){
@@ -55,6 +63,7 @@ public class CodeDelivery {
     }
 
     public String startSms(String phone){
+        reserve(true);
         var reply=verifyRequest("Verifications",phone,null);
         if(!"pending".equals(reply.get("status")) || !(reply.get("sid") instanceof String id)
                 || !id.matches("VE[0-9a-fA-F]{32}"))throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
@@ -66,7 +75,9 @@ public class CodeDelivery {
         return id.equals(reply.get("sid")) && "approved".equals(reply.get("status"));
     }
 
-    public boolean local(){return !mailbox.isBlank();}
+    public boolean local(){return !hosted && !mailbox.isBlank();}
+
+    void reserve(boolean sms){budget.reserve(sms);}
 
     public void send(String destination,String code,boolean sms,String stage,String fileId) {
         String title=switch(stage){
@@ -81,10 +92,9 @@ public class CodeDelivery {
                 Files.writeString(dir.resolve(fileId+"-"+stage+".txt"),destination+"\n"+body);
                 return;
             }
-            var factory=new SimpleClientHttpRequestFactory();
-            factory.setConnectTimeout(3000);
-            factory.setReadTimeout(6000);
-            var client=RestClient.builder().requestFactory(factory).build();
+            if(!sms && !emailReady())throw new IllegalStateException();
+            reserve(sms);
+            var client=client();
             if(sms){
                 if(!sid.matches("AC[0-9a-fA-F]{32}")||sender.isBlank()||token.isBlank())throw new IllegalStateException();
                 var params=new LinkedMultiValueMap<String,String>();
@@ -94,6 +104,12 @@ public class CodeDelivery {
                 client.post().uri("https://api.twilio.com/2010-04-01/Accounts/"+sid+"/Messages.json")
                     .headers(h->h.setBasicAuth(sid,token)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .body(params).retrieve().toBodilessEntity();
+            } else if(!brevoKey.isBlank()){
+                client.post().uri("https://api.brevo.com/v3/smtp/email")
+                    .header("api-key",brevoKey).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("sender",Map.of("name","FinCore","email",from),
+                        "to",List.of(Map.of("email",destination)),"subject",title,"textContent",body))
+                    .retrieve().toBodilessEntity();
             } else {
                 if(emailKey.isBlank()||from.isBlank())throw new IllegalStateException();
                 client.post().uri("https://api.resend.com/emails")
@@ -101,6 +117,7 @@ public class CodeDelivery {
                     .body(Map.of("from",from,"to",List.of(destination),"subject",title,"text",body))
                     .retrieve().toBodilessEntity();
             }
-        }catch(Exception ex){ throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Code delivery unavailable"); }
+        }catch(ResponseStatusException ex){throw ex;}
+        catch(Exception ex){ throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Code delivery unavailable"); }
     }
 }

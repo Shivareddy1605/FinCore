@@ -10,10 +10,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.RestClient;
+import com.fincore.api.service.CodeDelivery;
 import java.security.*;
 import java.util.*;
-import java.nio.file.*;
+
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 import javax.crypto.Mac;
@@ -27,12 +27,11 @@ public class RecoveryController {
     private final SecureRandom random=new SecureRandom();
     private final ThreadPoolExecutor delivery=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(100),Thread.ofPlatform().daemon().factory(),new ThreadPoolExecutor.DiscardPolicy());
-    @Value("${RESEND_API_KEY:}") private String apiKey;
-    @Value("${FINCORE_FROM:}") private String from;
-    @Value("${FINCORE_LOCAL_MAILBOX:}") private String mailbox;
+    private final CodeDelivery codes;
     @Value("${fincore.jwt.secret}") private String pepper;
 
-    public RecoveryController(JdbcTemplate db,PasswordEncoder passwords){
+    public RecoveryController(JdbcTemplate db,PasswordEncoder passwords, CodeDelivery codes){
+        this.codes=codes;
         this.db=db;this.passwords=passwords;
     }
     public record Start(@Email @NotBlank @Size(max=254) String email,@NotNull @Pattern(regexp="reset|verify") String purpose){}
@@ -49,7 +48,7 @@ public class RecoveryController {
 
     @PostMapping("/auth/code")
     public ResponseEntity<Void> start(@Valid @RequestBody Start form){
-        if(mailbox.isBlank() && (apiKey.isBlank()||from.isBlank()))return ResponseEntity.status(503).build();
+        if(!codes.emailReady())return ResponseEntity.status(503).build();
         delivery.execute(()->send(address(form.email()),form.purpose()));
         return ResponseEntity.accepted().build();
     }
@@ -67,17 +66,7 @@ public class RecoveryController {
                 WHERE account_codes.sent_at < now()-interval '60 seconds'
                 """,id,purpose,hash);
             if(updated!=1)return;
-            String title=purpose.equals("verify")?"Verify your FinCore email":"Reset your FinCore password";
-            String body="Your code is "+code+". It expires in 10 minutes. Never share it. If you did not request this, ignore this email.";
-            if(!mailbox.isBlank()){
-                Path dir=Files.createDirectories(Path.of(mailbox));
-                Files.writeString(dir.resolve(id+"-"+purpose+".txt"),email+"\n"+title+"\n"+body);
-                return;
-            }
-            RestClient.create().post().uri("https://api.resend.com/emails")
-                .headers(h->h.setBearerAuth(apiKey)).contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("from",from,"to",List.of(email),"subject",title,"text",body))
-                .retrieve().toBodilessEntity();
+            codes.send(email,code,false,purpose,id.toString());
         }catch(Exception ex){System.getLogger("FinCore").log(System.Logger.Level.WARNING,"Code delivery failed");}
     }
 

@@ -119,7 +119,8 @@ public final class Main extends Activity {
       if(e instanceof UnknownHostException){error("Cannot reach FinCore. Check mobile data or Wi-Fi.");return;}
       if(checking){error("FinCore isn’t ready yet. No details sent. Try again in a minute.");return;}
       if(e instanceof SocketTimeoutException){error("Request timed out. Check for a code or refresh your records before retrying.");return;}
-      if(code==503&&message.startsWith("Requesting your SMS")){error("SMS verification is unavailable. Contact the pilot administrator. No account was created.");return;}
+      if(code==503&&message.startsWith("Requesting your SMS")){error("SMS could not be sent. Check the number. Trial delivery may be restricted.");return;}
+      if(code==503&&message.startsWith("Sending email")){error("Email delivery is unavailable. Please try again later.");return;}
       if(code==401&&!token.isEmpty()){logout();error("Session expired. Sign in again.");return;}
       error(code==401?"Check your email or mobile and password.":code==400?"Check the information or verification code and try again.":code==403?"This number or account does not have access to this pilot.":code==404?"Record unavailable. Check your profile.":code==409?"This record already exists or changed. Refresh before trying again.":code==410?"Code expired or used. Start again.":code==423?"The pilot is full. Existing members can still sign in.":code==429?"Too many attempts. Wait before trying again.":code==503?"Service unavailable. If requesting a code, delivery may be offline.":"Request unconfirmed"+(code>0?" (HTTP "+code+")":"")+". Check your records before retrying.");
      });
@@ -215,15 +216,16 @@ public final class Main extends Activity {
      discover(()->flow(data,contact));
    });
    link("Create account",()->mobile(false));link("Forgot password?",this::reset);
-   note("Invitation pilot   ·   Simulated credit only\nNo real loans or payments.");
+   note("Borrower pilot   ·   Simulated credit only\nNo real loans or payments.");
  }
  void mobile(boolean link){
    page(link?"Add mobile sign-in":"Your mobile number",link?this::profile:this::login);
    note("Enter your mobile number to receive an OTP.");
    EditText number=field("Mobile number   +91",PHONE,"");
    action("Send SMS code",()->{
-    if(!val(number).matches("[6-9][0-9]{9}")){error("Enter a valid 10-digit mobile number.");return;}
-    String contact=val(number);
+    String contact=val(number).replaceAll("[ ()-]","").replaceFirst("^[+]91","");
+    if(!contact.matches("[6-9][0-9]{9}")){error("Enter a valid 10-digit mobile number.");return;}
+
     discover(()->run(()->call("POST","auth/flow",json("action",link?"link":"signup","identifier",contact)),
       r->showFlow(r,contact),"Requesting your SMS code…",false));
    });
@@ -234,13 +236,18 @@ public final class Main extends Activity {
  void showFlow(Row r,String contact){
     String id=r.s("flow"),stage=r.s("stage");
     if(!r.s("accessToken").isEmpty()){
-      token=r.s("accessToken");role=r.s("role");email=r.s("email");home();return;
+      token=r.s("accessToken");role=r.s("role");email=r.s("email");if(staff())home();else startBorrower();return;
     }
     switch(stage){
      case "address":{
       page("Your email address",this::login);note("Mobile verified. Verify your email for sign-in and recovery.");
       EditText mail=field("Email address",MAIL,"");
-      action("Send email code",()->flow(json("action","email","flow",id,"email",val(mail)),val(mail)));break;
+      action("Send email code",()->{
+       String destination=val(mail);
+       if(!android.util.Patterns.EMAIL_ADDRESS.matcher(destination).matches()){error("Enter a valid email address.");return;}
+       run(()->call("POST","auth/flow",json("action","email","flow",id,"email",destination)),
+          next->showFlow(next,destination),"Sending email code…",false);
+      });break;
      }
      case "password":password(id,null);break;
      case "created":login();panel("Account created. Sign in to continue.");break;
@@ -275,15 +282,16 @@ public final class Main extends Activity {
  }
  void password(String flowId,String address){
    page("Create a password",this::login);
+   if(address==null)panel("Mobile and email verified. Next, set your password and finish your profile.");
    if(address!=null)note("If your account is eligible, check your email for a recovery code.");
    EditText code=address==null?null:field("Eight-digit recovery code",NUM,"");
    EditText pw=field("Password  ·  10–72 characters",PASS,""),again=field("Confirm password",PASS,"");
    action(address==null?"Create account":"Save password",()->{
     String p=pw.getText().toString();
-    if(p.length()<10||p.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>72||!p.equals(again.getText().toString())){
+    if(p.trim().isEmpty()||p.length()<10||p.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>72||!p.equals(again.getText().toString())){
       error("Match both passwords. Use 10 characters or more and at most 72 bytes.");return;
     }
-    if(address==null)flow(json("action","create","flow",flowId,"password",p),"");
+    if(address==null)flow(json("action","createSession","flow",flowId,"password",p),"");
     else post("auth/reset",json("email",address,"code",val(code),"password",p),r->{login();panel("Password changed. Sign in again.");});
    });
  }
@@ -301,34 +309,48 @@ public final class Main extends Activity {
     link("Upcoming installments",this::requests);
     link("Personal profile",this::profile);
    }
+   if(!staff())link("Account security",this::security);
    link("Sign out",this::logout);
+ }
+ void startBorrower(){
+   page("Setting up your account",this::logout);
+   link("Try again",this::startBorrower);
+   get("account/profile",p->{if("true".equals(p.s("complete")))home();else editProfile(p);});
+ }
+ void security(){
+   page("Account security",this::home);
+   note("Sign in with your password and the code sent to the email or mobile you enter.");
+   note("For password recovery, sign out and choose Forgot password.");
+   action("Sign out on all devices",()->confirm("End every active session, including this one?",
+     ()->post("account/end-sessions","{}",r->{logout();panel("All devices signed out.");})));
  }
  void profile(){
    page("Personal profile",this::home);link("Refresh",this::profile);
-   get("account/profile",p->run(()->{
-    try{return call("GET","customers/me",null);}catch(Failure f){if(f.code==404)return new Row();throw f;}
-   },c->{
-    note("Account email   ·   "+email);
-    if(p.s("mobile").isEmpty())link("Add mobile sign-in",()->mobile(true));else note("Verified mobile   ·   "+p.s("mobile"));
+   get("account/profile",this::editProfile);
+ }
+ void editProfile(Row p){
+    boolean complete="true".equals(p.s("complete"));
+    page(complete?"Personal profile":"Finish your profile",complete?this::home:this::logout);
+    if(!"true".equals(p.s("verified"))){note("Sign in with your email address to verify it.");link("Sign out",this::logout);return;}
+    note("Verified email   ·   "+p.s("email"));
+    if(p.s("mobile").isEmpty()){action("Verify mobile",()->mobile(true));return;}
+    note("Verified mobile   ·   "+p.s("mobile"));
+    if(!complete)panel("Both contacts verified. Add your details to finish setup.");
+    note("This pilot simulates loans. Use sample details. Never enter bank or ID numbers.");
     avatar=new ImageView(this);avatar.setContentDescription("Profile picture");avatar.setAdjustViewBounds(true);avatar.setMaxHeight(dp(105));add(avatar,10);
     photo=p.s("photo");
     if(photo.startsWith("data:image/jpeg;base64,")){byte[] bytes=Base64.decode(photo.substring(23),Base64.DEFAULT);avatar.setImageBitmap(BitmapFactory.decodeByteArray(bytes,0,bytes.length));}
     link("Choose photo",()->startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),12));
     link("Remove photo",()->{photo="";avatar.setImageDrawable(null);});
-    EditText name=field("Full name",1,c.s("fullName")),phone=field("Contact number",PHONE,c.s("phoneNumber").isEmpty()?p.s("mobile").replace("+91",""):c.s("phoneNumber")),
-       city=field("City",1,p.s("city")),job=field("Occupation",1,p.s("occupation"));
-    note("Changing your contact number does not change mobile sign-in.");
-    action("Save profile",()->{
-     if(val(name).isEmpty()||!val(phone).matches("[6-9][0-9]{9}")||val(city).length()>80||val(job).length()>60){error("Check your name, phone, city and occupation.");return;}
-     String details=json("city",val(city),"occupation",val(job),"photo",photo);
-     String customer=json("fullName",val(name),"email",email,"phoneNumber",val(phone));
-     boolean create=c.s("id").isEmpty();
-     run(()->{
-      call(create?"POST":"PUT",create?"customers":"customers/"+c.s("id"),customer);
-      return call("PUT","account/profile",details);
-     },x->{home();panel("Profile saved");});
+    EditText name=field("Full name",1,p.s("name")),city=field("City",1,p.s("city")),job=field("Occupation",1,p.s("occupation"));
+    note("Your photo is optional. Saving uses your verified mobile as your contact number.");
+    action(complete?"Save profile":"Save and continue",()->{
+     if(val(name).isEmpty()||val(name).length()>100||val(city).isEmpty()||val(city).length()>80||val(job).isEmpty()||val(job).length()>60){
+       error("Enter your name, city and occupation.");return;
+     }
+     String details=json("name",val(name),"city",val(city),"occupation",val(job),"photo",photo);
+     run(()->call("PUT","account/personal",details),x->{home();panel("Profile saved");});
     });
-   }));
  }
  @Override protected void onActivityResult(int req,int result,Intent data){
    super.onActivityResult(req,result,data);

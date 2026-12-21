@@ -2,9 +2,28 @@
 
 This package uses native Android views and direct HTTPS JSON calls. It requests internet access. A profile picture uses the system picker. No SMS reading, browser, WebView, bank connection or device pairing is involved. Signing out clears the in-memory credential. Closing the process or recreating the activity may require another sign-in.
 
-## Pilot owner
+## Render pilot setup for Android 2.3
 
-Version 2.2 uses the compiled HTTPS origin in Main.java. The older 2.0 APK still reads pilot-origin.txt. Keep the old address under your control. Only health checks are retried while the service starts. Back dismisses the current request locally. A submitted action may still complete on the server. Check records before resubmitting.
+Update the existing fincore-api service in Environment. Save all changes together. Preserve the database and signing secrets. No credential goes in Android or Git.
+
+| Setting | Value |
+| --- | --- |
+| FINCORE_REGISTRATION | open accepts any supported Indian mobile subject to verification and capacity, overriding FINCORE_INVITED. Use invite to enforce the list. Unset preserves the original list behavior. |
+| FINCORE_PILOT_LIMIT | 100 |
+| TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID | Keep existing server credentials. The Verify service needs six digits and India delivery. Trial recipients are still restricted by Twilio. |
+| BREVO_API_KEY and FINCORE_FROM | Use one transactional API key and a verified sender email address. For Resend use RESEND_API_KEY instead of BREVO_API_KEY and verify the sending domain. Brevo wins if both keys exist. |
+| FINCORE_SMS_DAILY_LIMIT, FINCORE_EMAIL_DAILY_LIMIT | Default 200 and 250 send attempts per UTC day. Set lower caps for testing. Set 0 to stop the channel. Also set provider spending limits. |
+| FINCORE_LOCAL_MAILBOX | Leave unset. Render ignores the test mailbox. |
+
+Use at least two database pool connections. Budget reservations use a separate transaction so failed provider calls still count. Keep spare pool capacity and test concurrent provider calls before rollout. The pilot has no automatic fallback or verification bypass. The account limit does not guarantee simultaneous service capacity.
+
+After deployment test with two consenting recipients on mobile data. Verify phone, email and password, then save a fictional profile. Test both login identifiers, recovery and sign-out everywhere. A phone OTP confirms access to the number only. Never use real bank or identity documents. Before a public release add independent security and privacy review, monitored delivery, tested backups and a controlled release key. Real lending requires a regulated partner, identity and bank verification, disclosures and consent, payment integration and reconciliation.
+
+For isolated integration testing only, run pilot-test.mjs against a fresh local API with FINCORE_REGISTRATION=open, FINCORE_PILOT_LIMIT=100, FINCORE_PRIVATE_PROXY=true, a temporary FINCORE_LOCAL_MAILBOX and TEST_EMPTY_DATABASE=yes. Run scripts/VerifyEmailCheck.java and scripts/VerifySmsCheck.java with compiled classes and dependencies for intercepted HTTP checks.
+
+## Separate invitation-only Docker deployment
+
+Version 2.3 uses the compiled HTTPS origin in Main.java. The older 2.0 APK still reads pilot-origin.txt. Keep the old address under your control. Only health checks are retried while the service starts. Back dismisses the current request locally. A submitted action may still complete on the server. Check records before resubmitting.
 
 1. Prepare a dedicated Linux host with Python 3, Git, Docker Engine and Docker Compose v2. Point your DNS name to the host and allow TCP 80 and 443. Keep PostgreSQL and Spring private. Use the included Caddy instance directly at the network edge. Do not put another proxy in front without reviewing client IP handling.
 2. Obtain a working Twilio SMS sender and a Resend email sender for your invited testers. Set spending limits. Use only consenting contacts and fictional loan information. Do not post any keys or a list of phone numbers on GitHub.
@@ -29,6 +48,6 @@ For a private fork, change origin in Main.java to an HTTPS API origin under your
 
 ## Render SMS verification
 
-On the backend only, set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE_SID (VA prefix, six-digit SMS). Use a dedicated Verify service. With this setting Twilio Verify handles mobile challenges without TWILIO_FROM. Leave FINCORE_LOCAL_MAILBOX unset. Set FINCORE_INVITED to consenting 10-digit Indian numbers separated by commas before activating delivery. Use a trial-verified recipient for trial accounts. Never put secrets or phone lists in source control. The original custom sender remains available when the Verify service is unset. Email verification and recovery still require RESEND_API_KEY and FINCORE_FROM.
+On the backend only, set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE_SID (VA prefix, six-digit SMS). Use a dedicated Verify service. With this setting Twilio Verify handles mobile challenges without TWILIO_FROM. Leave FINCORE_LOCAL_MAILBOX unset. For invitation-only deployments set FINCORE_REGISTRATION=invite and FINCORE_INVITED to consenting 10-digit Indian numbers separated by commas. Use a trial-verified recipient for trial accounts. Never put secrets or phone lists in source control. The original custom sender remains available when the Verify service is unset. The email configuration above covers verification, sign-in and recovery.
 
 The installed 2.1 build can use the same API. Version 2.2 requests keyboard focus automatically when a challenge starts. A successful send creates a five-minute FinCore flow and only the matching provider verification ID can approve it. For a standalone no-network contract check after Maven compilation, run scripts/VerifySmsCheck.java with the main classes and runtime dependencies on the classpath.

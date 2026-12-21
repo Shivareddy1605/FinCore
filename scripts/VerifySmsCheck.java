@@ -13,6 +13,7 @@ public class VerifySmsCheck extends CodeDelivery {
     String status="pending";
     int http=200;
     boolean check;
+    @Override void reserve(boolean sms){}
     @Override RestClient client(){
         return RestClient.builder().requestInterceptor((req,bytes,unused)->{
             var url="https://verify.twilio.com/v2/Services/"+VA+"/"+(check?"VerificationCheck":"Verifications");

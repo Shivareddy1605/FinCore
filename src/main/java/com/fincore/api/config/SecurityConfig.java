@@ -36,7 +36,7 @@ public class SecurityConfig {
                                                                 "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login",
 
-                                                                "/api/account/profile", "/api/account/verify",
+                                                                "/api/account/personal", "/api/account/end-sessions", "/api/account/profile", "/api/account/verify",
                                 // Existing borrower endpoints.
                                                                 "/api/loan-applications",
                                                                 "/api/loan-applications/**",
