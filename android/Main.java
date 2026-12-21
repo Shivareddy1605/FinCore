@@ -20,20 +20,34 @@ import java.text.NumberFormat;
 import javax.net.ssl.HttpsURLConnection;
 
 public final class Main extends Activity {
- static final String CONFIG="https://raw.githubusercontent.com/Shivareddy1605/FinCore/mobile-preview-20261221/android/pilot-origin.txt";
+ static final String origin="https://fincore-api-gn8z.onrender.com";
  static final String APPS="loan-applications", STAFF="operations/"+APPS;
  static final int ink=0xff102d35, teal=0xff00695d, mint=0xffe1f4ee, muted=0xff49646b, white=0xffffffff;
  static final int PHONE=InputType.TYPE_CLASS_PHONE, PASS=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,
  MAIL=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, NUM=InputType.TYPE_CLASS_NUMBER, AMT=NUM|InputType.TYPE_NUMBER_FLAG_DECIMAL;
- String origin="",token="",email="",role="",photo="";
+ String token="",email="",role="",photo="";
  int version;
  boolean busy;
+ Future<?> pending;
+ TextView progress;
+ Button clicked,waiting;
+ String oldLabel;
+ void finishRequest(){
+   busy=false;pending=null;bar.setVisibility(View.INVISIBLE);progress.setVisibility(View.GONE);
+   if(waiting!=null){waiting.setEnabled(true);waiting.setText(oldLabel);waiting=null;}
+ }
+ void leave(){
+   version++;
+   if(pending!=null)pending.cancel(true);
+   finishRequest();
+ }
+
  Runnable previous;
  LinearLayout root,body;
  ProgressBar bar;
  TextView alert;
  ImageView avatar;
- final ExecutorService io=Executors.newSingleThreadExecutor();
+ final ExecutorService io=Executors.newFixedThreadPool(2);
  static class Row extends HashMap<String,String>{
    List<Row> rows=new ArrayList<>();
    String s(String key){String v=get(key);return v==null?"":v;}
@@ -79,26 +93,35 @@ public final class Main extends Activity {
     }
     int code=h.getResponseCode();
     if(code<200||code>=300)throw new Failure(code);
+    if(path.equals("health")&&h.getContentType()!=null&&h.getContentType().contains("text/html"))throw new Failure(503);
     if(code==204||h.getContentLength()==0)return new Row();
     try(JsonReader r=new JsonReader(new InputStreamReader(h.getInputStream(),"UTF-8"))){return read(r);}
    }finally{h.disconnect();}
  }
  interface Work{Row run()throws Exception;}
  interface Done{void show(Row data);}
- void run(Work work,Done done){
+ void run(Work work,Done done){run(work,done,"Working…",false);}
+ void run(Work work,Done done,String message,boolean checking){
    if(busy)return;
    busy=true;int current=version;bar.setVisibility(View.VISIBLE);alert.setVisibility(View.GONE);
-   io.execute(()->{
+   progress.setText(message);progress.setVisibility(View.VISIBLE);
+   if(clicked!=null){waiting=clicked;oldLabel=waiting.getText().toString();waiting.setEnabled(false);waiting.setText("Please wait…");}
+   pending=io.submit(()->{
     try{Row result=work.run();runOnUiThread(()->{
      if(current!=version)return;
-     busy=false;bar.setVisibility(View.INVISIBLE);done.show(result);
+     finishRequest();done.show(result);
     });}catch(Exception e){
      int code=e instanceof Failure?((Failure)e).code:0;
      runOnUiThread(()->{
       if(current!=version)return;
-      busy=false;bar.setVisibility(View.INVISIBLE);
+      finishRequest();
+      if(e instanceof javax.net.ssl.SSLException){error("Secure connection failed. Check the phone date and network.");return;}
+      if(e instanceof UnknownHostException){error("Cannot reach FinCore. Check mobile data or Wi-Fi.");return;}
+      if(checking){error("FinCore isn’t ready yet. No details sent. Try again in a minute.");return;}
+      if(e instanceof SocketTimeoutException){error("Request timed out. Check for a code or refresh your records before retrying.");return;}
+      if(code==503&&message.startsWith("Requesting your SMS")){error("SMS verification is unavailable. Contact the pilot administrator. No account was created.");return;}
       if(code==401&&!token.isEmpty()){logout();error("Session expired. Sign in again.");return;}
-      error(code==401?"Check your email or mobile and password.":code==400?"Check the information or verification code and try again.":code==403?"This number or account does not have access to this pilot.":code==404?"Record unavailable. Check your profile.":code==409?"This record already exists or changed. Refresh before trying again.":code==410?"Code expired or used. Start again.":code==423?"The pilot is full. Existing members can still sign in.":code==429?"Too many attempts. Wait before trying again.":code==503?"Service unavailable. Try later.":"Could not confirm the result. Check your connection and refresh before repeating an action.");
+      error(code==401?"Check your email or mobile and password.":code==400?"Check the information or verification code and try again.":code==403?"This number or account does not have access to this pilot.":code==404?"Record unavailable. Check your profile.":code==409?"This record already exists or changed. Refresh before trying again.":code==410?"Code expired or used. Start again.":code==423?"The pilot is full. Existing members can still sign in.":code==429?"Too many attempts. Wait before trying again.":code==503?"Service unavailable. If requesting a code, delivery may be offline.":"Request unconfirmed"+(code>0?" (HTTP "+code+")":"")+". Check your records before retrying.");
      });
     }
    });
@@ -123,7 +146,7 @@ public final class Main extends Activity {
  Button button(String title,boolean primary,Runnable go){
    Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(16);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
    b.setTextColor(primary?white:teal);b.setBackground(bg(primary?teal:white,14));b.setMinHeight(dp(52));
-   b.setPadding(dp(16),dp(12),dp(16),dp(12));b.setOnClickListener(v->{if(!busy)go.run();});add(b,12);return b;
+   b.setPadding(dp(16),dp(12),dp(16),dp(12));b.setOnClickListener(v->{if(!busy){clicked=b;try{go.run();}finally{clicked=null;}}else progress.announceForAccessibility(progress.getText());});add(b,12);return b;
  }
  void action(String s,Runnable r){button(s,true,r);}
  void link(String s,Runnable r){button(s,false,r);}
@@ -144,6 +167,8 @@ public final class Main extends Activity {
    text(title,30,ink,true);
    bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setIndeterminate(true);
    bar.setVisibility(View.INVISIBLE);root.addView(bar,new LinearLayout.LayoutParams(-1,dp(4)));
+   progress=new TextView(this);progress.setTextColor(teal);progress.setTextSize(15);
+   progress.setPadding(dp(20),dp(12),dp(20),dp(12));progress.setVisibility(View.GONE);root.addView(progress);
    alert=new TextView(this);alert.setTextColor(0xff952332);alert.setTextSize(15);alert.setBackgroundColor(0xffffeeeb);
    alert.setPadding(dp(20),dp(12),dp(20),dp(12));alert.setVisibility(View.GONE);root.addView(alert);
  }
@@ -151,7 +176,7 @@ public final class Main extends Activity {
   new AlertDialog.Builder(this).setTitle("Confirm action").setMessage(question)
     .setNegativeButton("Back",null).setPositiveButton("Confirm",(d,i)->ok.run()).show();
  }
- @Override public void onBackPressed(){if(busy)return;if(previous!=null)previous.run();else if(!token.isEmpty())logout();else finish();}
+ @Override public void onBackPressed(){if(busy)leave();if(previous!=null)previous.run();else if(!token.isEmpty())logout();else finish();}
  @Override protected void onDestroy(){version++;io.shutdownNow();super.onDestroy();}
  @Override public void onCreate(Bundle state){
    super.onCreate(state);
@@ -161,44 +186,33 @@ public final class Main extends Activity {
  }
  void logout(){token="";email="";role="";photo="";avatar=null;login();}
  void discover(Runnable go){
-   if(!origin.isEmpty()){go.run();return;}
-   String pinned=getSharedPreferences("pilot",MODE_PRIVATE).getString("origin","");
-   if(!pinned.isEmpty()){origin=pinned;go.run();return;}
+   Button source=clicked;
    run(()->{
-     Row result=new Row();HttpsURLConnection h=connect(CONFIG);
-     try{
-       if(h.getResponseCode()!=200)throw new IOException();
-       try(BufferedReader b=new BufferedReader(new InputStreamReader(h.getInputStream(),"UTF-8"))){
-         String host=b.readLine();
-         if(host!=null&&host.matches("https://[a-z0-9][a-z0-9.-]{0,190}\\.[a-z]{2,24}"))result.put("origin",host);
-       }
-     }finally{h.disconnect();}
-     return result;
-   },r->{
-    origin=r.s("origin");
-    if(origin.isEmpty()){error("The pilot server is not online yet. No details were sent.");return;}
-    String candidate=origin;origin="";
-    run(()->{
-     HttpsURLConnection h=connect(candidate+"/api/health");
-     try {
-       if(h.getResponseCode()!=200)throw new IOException();
-       try(JsonReader r2=new JsonReader(new InputStreamReader(h.getInputStream(),"UTF-8"))){return read(r2);}
-     }finally{h.disconnect();}
-    },health->{
-     if(!"UP".equals(health.s("status"))||!"FinCore API".equals(health.s("application"))){error("Pilot unavailable.");return;}
-     getSharedPreferences("pilot",MODE_PRIVATE).edit().putString("origin",candidate).apply();
-     origin=candidate;go.run();
-    });
-   });
+     // Only poll the read-only health endpoint. Never replay an OTP request.
+     for(int i=0;i<7;i++){
+       if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+       try{
+         Row health=call("GET","health",null);
+         if("UP".equals(health.s("status"))&&"FinCore API".equals(health.s("application")))return health;
+       }catch(Failure f){if(f.code!=502&&f.code!=503&&f.code!=504)throw f;}
+        catch(SocketTimeoutException ignored){}
+        catch(android.util.MalformedJsonException ignored){}
+       if(i<6)Thread.sleep(3000);
+     }
+     throw new IOException();
+   },health->{
+     clicked=source;
+     try{go.run();}finally{clicked=null;}
+   },"Connecting to FinCore… Startup can take a few minutes. You can go back.",true);
  }
-
  void login(){
    page("Welcome back",null);
    note("Use your registered email or verified mobile. We’ll send a code after checking your password.");
    EditText id=field("Email or mobile number",1,""),pw=field("Password",PASS,"");
    action("Sign in",()->{
      if(val(id).isEmpty()||pw.length()==0){error("Enter both details.");return;}
-     discover(()->flow(json("action","login","identifier",val(id),"password",pw.getText().toString()),val(id)));
+     String contact=val(id),data=json("action","login","identifier",contact,"password",pw.getText().toString());
+     discover(()->flow(data,contact));
    });
    link("Create account",()->mobile(false));link("Forgot password?",this::reset);
    note("Invitation pilot   ·   Simulated credit only\nNo real loans or payments.");
@@ -209,11 +223,15 @@ public final class Main extends Activity {
    EditText number=field("Mobile number   +91",PHONE,"");
    action("Send SMS code",()->{
     if(!val(number).matches("[6-9][0-9]{9}")){error("Enter a valid 10-digit mobile number.");return;}
-    discover(()->flow(json("action",link?"link":"signup","identifier",val(number)),val(number)));
+    String contact=val(number);
+    discover(()->run(()->call("POST","auth/flow",json("action",link?"link":"signup","identifier",contact)),
+      r->showFlow(r,contact),"Requesting your SMS code…",false));
    });
  }
  void flow(String data,String contact){
-   post("auth/flow",data,r->{
+   post("auth/flow",data,r->showFlow(r,contact));
+ }
+ void showFlow(Row r,String contact){
     String id=r.s("flow"),stage=r.s("stage");
     if(!r.s("accessToken").isEmpty()){
       token=r.s("accessToken");role=r.s("role");email=r.s("email");home();return;
@@ -243,7 +261,6 @@ public final class Main extends Activity {
      }
      default:error("Unknown response. Update FinCore.");
     }
-   });
  }
  void reset(){
    page("Recover access",this::login);note("Borrower accounts can reset a password by email.");
