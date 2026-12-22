@@ -29,6 +29,10 @@ jobs:
           "$(dirname "$tools")/zipalign" -c 4 downloads/FinCore.apk
           sha256sum downloads/FinCore.apk
       - run: gradle -p android bundleRelease
+      - name: Require launcher bytecode in the bundle
+        run: |
+          unzip -p android/build/outputs/bundle/release/android-release.aab base/dex/classes.dex > /tmp/fincore.dex
+          grep -aFq "Lapp/fincore/mobile/Main;" /tmp/fincore.dex
   install:
     runs-on: ubuntu-latest
     timeout-minutes: 25

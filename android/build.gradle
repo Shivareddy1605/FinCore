@@ -17,7 +17,7 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            java.srcDirs = [stageSources]
+            java.srcDirs = ['build/generated/fincore/java']
             res.srcDirs = ['res']
         }
     }
@@ -40,3 +40,5 @@ if (uploadPath) {
     }
     android.buildTypes.release.signingConfig = android.signingConfigs.upload
 }
+
+tasks.named('preBuild') { dependsOn(stageSources) }
