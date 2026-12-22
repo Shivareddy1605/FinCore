@@ -22,7 +22,7 @@ import java.util.*;
 import static org.springframework.http.HttpStatus.*;
 
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping({"/api/auth","/api/v1/auth"})
 public class AuthController {
     private final JdbcTemplate db;
     private final AuthService auth;
@@ -36,6 +36,13 @@ public class AuthController {
     @Value("${FINCORE_PRIVATE_PROXY:false}") private boolean behindEdge;
 
     @Value("${FINCORE_REGISTRATION:legacy}") private String registration;
+
+    @GetMapping("/bootstrap")
+    public Map<String,Object> bootstrap(){
+        return Map.of("contract",1, "environment",delivery.local()?"LOCAL_DEMO":"PILOT",
+            "smsConfigured",delivery.smsReady(),"emailConfigured",delivery.emailReady(),
+            "identityEvidence","UNAVAILABLE","moneyMovement","SIMULATED_ONLY");
+    }
 
     private boolean permitted(String phone) {
         return switch (registration.strip().toLowerCase(Locale.ROOT)) {
@@ -139,6 +146,9 @@ public class AuthController {
                 throw new ResponseStatusException(FORBIDDEN);
             if(f.action().equals("signup")){
                 checkSeat(false);
+                if(!delivery.emailReady() || !delivery.smsReady())
+                    return ResponseEntity.status(SERVICE_UNAVAILABLE).body(Map.of(
+                        "code","SIGNUP_DELIVERY_UNAVAILABLE","retryable",false));
                 return next("phone",phone,null,null,null,client);
             }
             if(jwt==null)throw new ResponseStatusException(UNAUTHORIZED);

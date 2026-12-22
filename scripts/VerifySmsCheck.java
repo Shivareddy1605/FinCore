@@ -13,6 +13,7 @@ public class VerifySmsCheck extends CodeDelivery {
     String status="pending";
     int http=200;
     boolean check;
+    @Override boolean sandbox(){return false;}
     @Override void reserve(boolean sms){}
     @Override RestClient client(){
         return RestClient.builder().requestInterceptor((req,bytes,unused)->{

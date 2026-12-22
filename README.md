@@ -1,4 +1,5 @@
 # FinCore | Native Android pilot
+[Implementation backlog and sandbox evidence](docs/ROADMAP.md)
 
 [Android setup and hosting](android/README.md) · [APK](downloads/FinCore.apk) · [Verification](VERIFICATION.md)
 

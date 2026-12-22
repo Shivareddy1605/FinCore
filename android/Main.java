@@ -78,6 +78,7 @@ public final class Main extends Activity {
  }
  static class Failure extends IOException{int code;Failure(int c){code=c;}}
  static HttpsURLConnection connect(String url)throws IOException{
+   if(!origin.startsWith("https://")||!url.startsWith(origin+"/api/"))throw new IOException("Invalid API origin");
    HttpsURLConnection h=(HttpsURLConnection)new URL(url).openConnection();
    h.setConnectTimeout(10000);h.setReadTimeout(24000);h.setInstanceFollowRedirects(false);h.setUseCaches(false);return h;
  }
@@ -117,6 +118,7 @@ public final class Main extends Activity {
       finishRequest();
       if(e instanceof javax.net.ssl.SSLException){error("Secure connection failed. Check the phone date and network.");return;}
       if(e instanceof UnknownHostException){error("Cannot reach FinCore. Check mobile data or Wi-Fi.");return;}
+      if(checking&&(code==404||code==426)){error("The server needs an update. No details were sent.");return;}
       if(checking){error("FinCore isn’t ready yet. No details sent. Try again in a minute.");return;}
       if(e instanceof SocketTimeoutException){error("Request timed out. Check for a code or refresh your records before retrying.");return;}
       if(code==503&&message.startsWith("Requesting your SMS")){error("SMS could not be sent. Check the number. Trial delivery may be restricted.");return;}
@@ -163,7 +165,7 @@ public final class Main extends Activity {
    version++;previous=back;root.removeAllViews();
    body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(22),dp(14),dp(22),dp(32));
    ScrollView sc=new ScrollView(this);sc.addView(body);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
-   TextView top=text(back==null?"FinCore   /   PILOT":"‹   Back      /      FinCore",16,teal,true);
+   TextView top=text(back==null?"FinCore   /   DEMO":"‹   Back      /      FinCore",16,teal,true);
    top.setMinHeight(dp(46));top.setGravity(Gravity.CENTER_VERTICAL);if(back!=null)top.setOnClickListener(v->onBackPressed());
    text(title,30,ink,true);
    bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setIndeterminate(true);
@@ -186,15 +188,20 @@ public final class Main extends Activity {
    root.setFitsSystemWindows(true);setContentView(root);login();
  }
  void logout(){token="";email="";role="";photo="";avatar=null;login();}
- void discover(Runnable go){
+ void discover(Runnable go){discover(false,go);}
+ void discover(boolean signup,Runnable go){
    Button source=clicked;
    run(()->{
-     // Only poll the read-only health endpoint. Never replay an OTP request.
+     // Retry read-only readiness checks only.
      for(int i=0;i<7;i++){
        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
        try{
          Row health=call("GET","health",null);
-         if("UP".equals(health.s("status"))&&"FinCore API".equals(health.s("application")))return health;
+         if("UP".equals(health.s("status"))&&"FinCore API".equals(health.s("application"))){
+           Row config=call("GET","v1/auth/bootstrap",null);
+           if(!"1".equals(config.s("contract"))||!"SIMULATED_ONLY".equals(config.s("moneyMovement")))throw new Failure(426);
+           return config;
+         }
        }catch(Failure f){if(f.code!=502&&f.code!=503&&f.code!=504)throw f;}
         catch(SocketTimeoutException ignored){}
         catch(android.util.MalformedJsonException ignored){}
@@ -202,6 +209,12 @@ public final class Main extends Activity {
      }
      throw new IOException();
    },health->{
+     if(signup&&!"true".equals(health.s("emailConfigured"))){
+       error("Registration is paused while email verification is set up. No SMS requested.");return;
+     }
+     if(signup&&!"true".equals(health.s("smsConfigured"))){
+       error("Registration is paused while mobile verification is set up. No SMS requested.");return;
+     }
      clicked=source;
      try{go.run();}finally{clicked=null;}
    },"Connecting to FinCore… Startup can take a few minutes. You can go back.",true);
@@ -226,12 +239,12 @@ public final class Main extends Activity {
     String contact=val(number).replaceAll("[ ()-]","").replaceFirst("^[+]91","");
     if(!contact.matches("[6-9][0-9]{9}")){error("Enter a valid 10-digit mobile number.");return;}
 
-    discover(()->run(()->call("POST","auth/flow",json("action",link?"link":"signup","identifier",contact)),
+    discover(!link,()->run(()->call("POST","v1/auth/flow",json("action",link?"link":"signup","identifier",contact)),
       r->showFlow(r,contact),"Requesting your SMS code…",false));
    });
  }
  void flow(String data,String contact){
-   post("auth/flow",data,r->showFlow(r,contact));
+   post("v1/auth/flow",data,r->showFlow(r,contact));
  }
  void showFlow(Row r,String contact){
     String id=r.s("flow"),stage=r.s("stage");
@@ -245,7 +258,7 @@ public final class Main extends Activity {
       action("Send email code",()->{
        String destination=val(mail);
        if(!android.util.Patterns.EMAIL_ADDRESS.matcher(destination).matches()){error("Enter a valid email address.");return;}
-       run(()->call("POST","auth/flow",json("action","email","flow",id,"email",destination)),
+       run(()->call("POST","v1/auth/flow",json("action","email","flow",id,"email",destination)),
           next->showFlow(next,destination),"Sending email code…",false);
       });break;
      }

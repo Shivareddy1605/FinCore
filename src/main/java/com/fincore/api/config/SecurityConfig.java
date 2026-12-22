@@ -33,7 +33,7 @@ public class SecurityConfig {
 
                                 .csrf(csrf -> csrf
                                                 .ignoringRequestMatchers(
-                                                                "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
+                                                                "/api/v1/auth/flow", "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login",
 
                                                                 "/api/account/personal", "/api/account/end-sessions", "/api/account/profile", "/api/account/verify",
@@ -68,12 +68,12 @@ public class SecurityConfig {
                                                 .permitAll()
 
                                                 .requestMatchers(
-                                                                "/api/health")
+                                                                "/api/health", "/api/v1/auth/bootstrap", "/api/auth/bootstrap")
                                                 .permitAll()
 
                                                 .requestMatchers(
                                                                 HttpMethod.POST,
-                                                                "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
+                                                                "/api/v1/auth/flow", "/api/auth/flow", "/api/auth/code", "/api/auth/reset", "/api/auth/register",
                                                                 "/api/auth/login")
                                                 .permitAll()
 

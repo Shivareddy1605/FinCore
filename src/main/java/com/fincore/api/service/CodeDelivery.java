@@ -25,11 +25,20 @@ public class CodeDelivery {
     @Value("${RENDER:false}") private boolean hosted;
     @org.springframework.beans.factory.annotation.Autowired private DeliveryBudget budget;
 
-    public boolean emailReady(){
-        return local() || (!from.isBlank() && (!brevoKey.isBlank() || !emailKey.isBlank()));
+    @org.springframework.beans.factory.annotation.Autowired private DeploymentMode mode;
+
+    boolean sandbox(){return mode.sandbox();}
+
+    public boolean smsReady(){
+        return local() || (!sandbox() && sid.matches("AC[0-9a-fA-F]{32}") && !token.isBlank()
+            && (verifyService.isBlank() ? !sender.isBlank() : verifyService.matches("VA[0-9a-fA-F]{32}")));
     }
 
-    public boolean useVerify(){ return !local() && !verifyService.isBlank(); }
+    public boolean emailReady(){
+        return local() || (!sandbox() && !from.isBlank() && (!brevoKey.isBlank() || !emailKey.isBlank()));
+    }
+
+    public boolean useVerify(){ return !sandbox() && !local() && !verifyService.isBlank(); }
 
     RestClient client(){
         var factory=new SimpleClientHttpRequestFactory();
@@ -63,6 +72,7 @@ public class CodeDelivery {
     }
 
     public String startSms(String phone){
+        if(!useVerify())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         reserve(true);
         var reply=verifyRequest("Verifications",phone,null);
         if(!"pending".equals(reply.get("status")) || !(reply.get("sid") instanceof String id)
@@ -92,6 +102,7 @@ public class CodeDelivery {
                 Files.writeString(dir.resolve(fileId+"-"+stage+".txt"),destination+"\n"+body);
                 return;
             }
+            if(sandbox())throw new IllegalStateException();
             if(!sms && !emailReady())throw new IllegalStateException();
             reserve(sms);
             var client=client();

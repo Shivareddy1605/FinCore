@@ -1,0 +1,27 @@
+openapi: 3.0.3
+info:
+  title: FinCore mobile startup
+  version: 1.0.0
+paths:
+  /api/v1/auth/bootstrap:
+    get:
+      operationId: readCapabilities
+      description: Public configuration flags only. No delivery, identity or settlement evidence.
+      responses:
+        '200':
+          description: Supported deployment and configured delivery channels
+          headers:
+            X-Correlation-ID:
+              schema: {type: string, format: uuid}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contract, environment, smsConfigured, emailConfigured, identityEvidence, moneyMovement]
+                properties:
+                  contract: {type: integer, enum: [1]}
+                  environment: {type: string, enum: [LOCAL_DEMO, PILOT]}
+                  smsConfigured: {type: boolean}
+                  emailConfigured: {type: boolean}
+                  identityEvidence: {type: string, enum: [UNAVAILABLE]}
+                  moneyMovement: {type: string, enum: [SIMULATED_ONLY]}

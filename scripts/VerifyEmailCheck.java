@@ -11,6 +11,7 @@ public class VerifyEmailCheck extends CodeDelivery {
     String recipient;
     boolean brevo;
     int calls;
+    @Override boolean sandbox(){return false;}
     @Override void reserve(boolean sms){if(sms)throw new AssertionError();}
     @Override RestClient client(){
         return RestClient.builder().requestInterceptor((req,bytes,unused)->{
