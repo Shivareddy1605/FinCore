@@ -1,0 +1,50 @@
+name: Android pilot checks
+on:
+  push:
+    paths: ['downloads/FinCore.apk', 'android/**', 'scripts/android-install.sh', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Check preview signer and alignment
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --verbose --print-certs downloads/FinCore.apk | tee signer.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 822b114f590ffacb6a168f8bb7e3baf728a0c59b69328c757915ac2622fe5997' signer.txt
+          "$(dirname "$tools")/zipalign" -c 4 downloads/FinCore.apk
+          sha256sum downloads/FinCore.apk
+      - run: gradle -p android bundleRelease
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 31, 35]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Allow emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          script: bash scripts/android-install.sh

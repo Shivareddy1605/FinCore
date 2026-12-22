@@ -18,3 +18,21 @@ android {
         }
     }
 }
+
+// Only the release owner supplies the upload key, outside the repository.
+// CI builds an unsigned bundle for validation and cannot publish it.
+def uploadPath = System.getenv('FINCORE_UPLOAD_STORE')
+if (uploadPath) {
+    def requiredValue = { name ->
+        def value = System.getenv(name)
+        if (!value) throw new GradleException("Missing ${name}")
+        value
+    }
+    android.signingConfigs.create('upload') {
+        storeFile = file(uploadPath)
+        storePassword = requiredValue('FINCORE_UPLOAD_STORE_PASSWORD')
+        keyAlias = requiredValue('FINCORE_UPLOAD_ALIAS')
+        keyPassword = requiredValue('FINCORE_UPLOAD_KEY_PASSWORD')
+    }
+    android.buildTypes.release.signingConfig = android.signingConfigs.upload
+}
