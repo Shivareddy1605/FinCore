@@ -1,4 +1,9 @@
 plugins { id 'com.android.application' version '8.7.3' }
+// Keep generated outputs out of the source tree scanned by javac.
+def stageSources = tasks.register('stageNativeSources', Sync) {
+    from('Main.java')
+    into(layout.buildDirectory.dir('generated/fincore/java'))
+}
 android {
     namespace 'app.fincore.mobile'
     compileSdk 35
@@ -12,8 +17,7 @@ android {
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            java.srcDirs = ['.']
-            java.include 'Main.java'
+            java.srcDirs = [stageSources]
             res.srcDirs = ['res']
         }
     }
