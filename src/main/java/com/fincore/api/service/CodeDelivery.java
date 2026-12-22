@@ -34,8 +34,48 @@ public class CodeDelivery {
             && (verifyService.isBlank() ? !sender.isBlank() : verifyService.matches("VA[0-9a-fA-F]{32}")));
     }
 
+    @Value("${FINCORE_MAIL_URL:}") private String mailUrl = "";
+    @Value("${FINCORE_MAIL_SECRET:}") private String mailSecret = "";
+
+    boolean googleReady(){
+        return mailUrl.matches("https://script[.]google[.]com/macros/s/[A-Za-z0-9_-]{20,256}/exec")
+            && mailSecret.matches("[A-Za-z0-9_-]{32,128}");
+    }
+
+    static final java.net.http.HttpClient googleClient = java.net.http.HttpClient.newBuilder()
+        .connectTimeout(java.time.Duration.ofSeconds(4))
+        .followRedirects(java.net.http.HttpClient.Redirect.NEVER).build();
+
+    record Reply(int status, String location, String body) {}
+
+    Reply exchange(java.net.URI uri, String data) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofSeconds(10));
+        if(data != null) request.header("Content-Type","text/plain; charset=utf-8")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(data));
+        var response = googleClient.send(request.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        return new Reply(response.statusCode(),response.headers().firstValue("Location").orElse(""),response.body());
+    }
+
+    private void googleMail(String to,String stage,String code) throws Exception {
+        String id = UUID.randomUUID().toString();
+        String data = String.join("\n",Long.toString(System.currentTimeMillis()),id,stage,code,to);
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        var utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        mac.init(new javax.crypto.spec.SecretKeySpec(mailSecret.getBytes(utf8),"HmacSHA256"));
+        String signature = HexFormat.of().formatHex(mac.doFinal(data.getBytes(utf8)));
+        Reply reply = exchange(java.net.URI.create(mailUrl),signature+"\n"+data);
+        // ContentService redirects to a one-time result URL. Never forward the POST.
+        if(reply.status()==302 || reply.status()==303){
+            var url = java.net.URI.create(reply.location());
+            if(!"https".equals(url.getScheme()) || !"script.googleusercontent.com".equals(url.getRawAuthority()))
+                throw new IllegalStateException();
+            reply = exchange(url,null);
+        }
+        if(reply.status()!=200 || !("sent-"+id).equals(reply.body())) throw new IllegalStateException();
+    }
+
     public boolean emailReady(){
-        return local() || (!sandbox() && !from.isBlank() && (!brevoKey.isBlank() || !emailKey.isBlank()));
+        return local() || (!sandbox() && (googleReady() || (!from.isBlank() && (!brevoKey.isBlank() || !emailKey.isBlank()))));
     }
 
     public boolean useVerify(){ return !sandbox() && !local() && !verifyService.isBlank(); }
@@ -115,6 +155,8 @@ public class CodeDelivery {
                 client.post().uri("https://api.twilio.com/2010-04-01/Accounts/"+sid+"/Messages.json")
                     .headers(h->h.setBasicAuth(sid,token)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .body(params).retrieve().toBodilessEntity();
+            } else if(googleReady()){
+                googleMail(destination,stage,code);
             } else if(!brevoKey.isBlank()){
                 client.post().uri("https://api.brevo.com/v3/smtp/email")
                     .header("api-key",brevoKey).contentType(MediaType.APPLICATION_JSON)
