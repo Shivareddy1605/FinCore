@@ -31,7 +31,7 @@ jobs:
       - run: gradle -p android bundleRelease
       - name: Require launcher bytecode in the bundle
         run: |
-          unzip -p android/build/outputs/bundle/release/android-release.aab base/dex/classes.dex > /tmp/fincore.dex
+          unzip -p android/build/outputs/bundle/release/*.aab base/dex/classes.dex > /tmp/fincore.dex
           grep -aFq "Lapp/fincore/mobile/Main;" /tmp/fincore.dex
   install:
     runs-on: ubuntu-latest
